@@ -767,6 +767,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
     private fun setUpRotation() {
         b.rotateBtn.setOnClickListener { closeSheet(); setPortrait(!portrait) }
         b.rotatePromptBtn.setOnClickListener { hideRotatePrompt(); setPortrait(!portrait) }
+        // The prompt is laid out for one screen size (layOutTurned). If the
+        // screen turns while it is up, it would be left half off screen; the
+        // question is answered by then anyway, so it just goes.
+        b.root.addOnLayoutChangeListener { _, l, t, r, btm, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || btm - t != oldB - oldT) hideRotatePrompt()
+        }
     }
 
     private fun setPortrait(on: Boolean) {
@@ -814,6 +820,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
         // Rotation lock on: the user wants the phone to stay as it is.
         if (Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 0) return
         if (serverConfig?.fitsDevice == false) return
+        // Just after a turn was asked for, Android rotates the screen a
+        // moment later. Until then the phone still looks turned against the
+        // old screen; a prompt now would be laid out for the old size and
+        // asking the opposite question. Once the screen matches, the turn
+        // reads 0 again.
+        val (w, h) = b.root.width to b.root.height
+        if (w == 0 || h == 0 || (h > w) != portrait) return
         rotateAsked = true
         b.rotatePromptText.setText(if (portrait) R.string.rotate_prompt_landscape
                                    else R.string.rotate_prompt_portrait)

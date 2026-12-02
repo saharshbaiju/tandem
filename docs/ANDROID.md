@@ -153,7 +153,16 @@ direction. No prompt is shown when the phone's auto-rotate is locked
 or when the computer's banner says the monitor does not follow the phone
 (`"fit": false`, *Fit to device* off). In that last case the rotate button
 shows a toast instead: *To turn the monitor, switch on "Fit to device" in
-Tandem on the computer.* A daemon that sends no `fit` field (one older than
+Tandem on the computer.*
+
+The prompt is laid out for the screen as it is when it appears
+(`layOutTurned`), so two things keep it from being cut off. After **Turn**,
+Android rotates the screen a moment later, and until it has, a phone held
+sideways still reads as turned against the old screen: no prompt is shown
+while the screen's shape doesn't match the orientation picked yet. And if the
+screen changes size while the prompt is up, the prompt goes away. Before 0.9.2
+a prompt could appear in that gap and then be left half off screen when the
+screen turned under it, most often going from portrait back to landscape. A daemon that sends no `fit` field (one older than
 0.9.0, where fitting is the default) is treated as fitting. Back on the connect screen the app is
 landscape again.
 
