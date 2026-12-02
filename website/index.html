@@ -1806,13 +1806,17 @@ function createRig(stage, below = false) {
     reveal: s.querySelector(".reveal"),
     world: s.querySelector(".world"),
     term: s.querySelector(".term"),
+    firefox: s.querySelector(".firefox"),
     log: s.querySelector(".log"),
     cursor: s.querySelector(".cursor"),
   }));
   // Where the device's top-left sits in the shared desktop.
   const deviceOrigin = w => below ? { x: (LAPTOP_W - w) / 2, y: LAPTOP_H } : { x: LAPTOP_W, y: 0 };
 
-  const TERM_HOME = { wx: 356, wy: 34, ww: 256, wh: 344 };   // tiled right of Firefox
+  // Tiled like Hyprland: Firefox and the terminal share the laptop; once the
+  // terminal moves to the device, Firefox grows to fill the laptop alone.
+  const FF_HALF = 342, FF_FULL = 612 - 8;
+  const TERM_HOME = { wx: 356, wy: 34, ww: 256, wh: 344, fw: FF_HALF };   // tiled right of Firefox
   const cur = { dw: 178, dh: 370, db: 7, dr: 26, dop: 0, dx: 60, ...TERM_HOME, cx: 420, cy: 300 };
   const target = { ...cur };
   const easeReveal = bezier(.3, 0, .1, 1);
@@ -1849,7 +1853,7 @@ function createRig(stage, below = false) {
     termOn(where) {
       if (where === "laptop") return Object.assign(target, TERM_HOME);
       const d = DEVICES[kind], pad = 8, o = deviceOrigin(d.w);
-      Object.assign(target, { wx: o.x + pad, wy: o.y + pad, ww: d.w - pad * 2, wh: d.h - pad * 2 });
+      Object.assign(target, { wx: o.x + pad, wy: o.y + pad, ww: d.w - pad * 2, wh: d.h - pad * 2, fw: FF_FULL });
     },
     tapRandom() {
       const d = DEVICES[kind];
@@ -1887,6 +1891,7 @@ function createRig(stage, below = false) {
       views[1].reveal.style.clipPath = rp >= 1 ? "none" : `circle(${(easeReveal(rp) * 75).toFixed(2)}% at 50% 50%)`;
       for (const v of views) {
         Object.assign(v.term.style, { left: cur.wx + "px", top: cur.wy + "px", width: cur.ww + "px", height: cur.wh + "px" });
+        v.firefox.style.width = cur.fw + "px";
         v.cursor.style.transform = `translate(${cur.cx}px, ${cur.cy}px)`;
       }
     },
