@@ -321,7 +321,9 @@ class _DBusWorker:
 
     def run(self, fn):
         """Run fn() on the worker thread, after everything queued before."""
-        def once():
+        def once(*_user_data):
+            # PyGObject before 3.56 passes the (unset) user data, None;
+            # later versions pass nothing.
             fn()
             return False                   # one-shot source
         source = GLib.idle_source_new()
