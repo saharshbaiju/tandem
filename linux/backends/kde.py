@@ -64,6 +64,7 @@ OUR_OUTPUT = re.compile(rf"^{OUTPUT_PREFIX}{OUTPUT_NAME}(-\d+)?$")
 
 CREATE_TIMEOUT = 10.0      # s for KWin to answer the helper's request
 LISTED_TIMEOUT = 3.0       # s for kscreen-doctor to list a new output
+GONE_TIMEOUT = 3.0         # s for it to stop listing ours after teardown
 SETTLE_TIMEOUT = 1.5       # s for KWin to apply a placement
 PERMISSION_RETRY_DELAY = 2.0   # s for KWin to notice a new desktop entry
 KSCREEN_TIMEOUT = 10       # s per kscreen-doctor run
@@ -72,6 +73,10 @@ HELPER_STOP_TIMEOUT = 2.0  # s for the helper to exit after stdin EOF
 # kscreen-doctor's rotation values (libkscreen Output::Rotation) that turn
 # the output by 90 or 270 degrees: Left, Right, Flipped90, Flipped270.
 ROTATED_SIDEWAYS = (2, 8, 32, 128)
+# The same rotation values as kscreen-doctor takes them by name.
+ROTATION_NAMES = {1: "none", 2: "left", 4: "inverted", 8: "right",
+                  16: "flipped", 32: "flipped90", 64: "flipped180",
+                  128: "flipped270"}
 # kscreen-doctor's priority of the primary monitor.
 PRIMARY_PRIORITY = 1
 
@@ -274,6 +279,57 @@ def plan_layout(outputs, own_name, side, scale):
         # phone: hand it back to the anchor.
         arguments.append(f"output.{anchor.name}.priority.{PRIMARY_PRIORITY}")
     return LayoutPlan(snapped, positions, arguments, shift)
+
+
+def users_layout(outputs, own_name):
+    """The user's monitors as they are now, without our output and without
+    the shift we added to make room for it: shifted so the layout starts at
+    0,0 again, the way KWin lays them out once ours is gone."""
+    mine = [output for output in outputs
+            if output.active and output.name != own_name]
+    if not mine:
+        return []
+    left = min(output.x for output in mine)
+    top = min(output.y for output in mine)
+    return [output._replace(x=output.x - left, y=output.y - top)
+            for output in mine]
+
+
+def restore_arguments(outputs, wanted):
+    """kscreen-doctor arguments that give `outputs` the layout `wanted`
+    (from users_layout); [] when they already have it, or when the monitors
+    differ (one was plugged in or out: KWin's layout is the better guess).
+
+    Why it is needed: KWin keeps a layout per set of monitors, and a change
+    made while Tandem ran is stored for the set that included our output.
+    Once ours is removed, KWin brings back the layout from before.
+    """
+    now = {output.name: output for output in outputs if output.active}
+    if set(now) != {output.name for output in wanted}:
+        return []
+    arguments = []
+    for want in wanted:
+        have = now[want.name]
+        prefix = f"output.{want.name}"
+        # By name: kscreen-doctor's mode ids change when KWin re-creates
+        # the output's mode list.
+        if want.refresh and ((want.width, want.height, round(want.refresh))
+                             != (have.width, have.height,
+                                 round(have.refresh))):
+            arguments.append(f"{prefix}.mode.{want.width}x{want.height}"
+                             f"@{round(want.refresh)}")
+        if abs(want.scale - have.scale) > 1e-4:
+            arguments.append(f"{prefix}.scale.{format_scale(want.scale)}")
+        if want.rotation != have.rotation and want.rotation in ROTATION_NAMES:
+            arguments.append(
+                f"{prefix}.rotation.{ROTATION_NAMES[want.rotation]}")
+        if (want.x, want.y) != (have.x, have.y):
+            arguments.append(f"{prefix}.position.{want.x},{want.y}")
+    primary = next((want.name for want in wanted
+                    if want.priority == PRIMARY_PRIORITY), None)
+    if primary and now[primary].priority != PRIMARY_PRIORITY:
+        arguments.append(f"output.{primary}.priority.{PRIMARY_PRIORITY}")
+    return arguments
 
 
 def layout_matches(outputs, plan, own_name):
@@ -1003,7 +1059,7 @@ class KdeBackend:
         monitors. The touch surface is pointed at the new helper; touch
         stays off if KWin refuses fake input to it.
         """
-        self.teardown()
+        self._stop_helper()
         self.setup()
         if self._touch and self.helper and self.helper.fake_input_version:
             self._touch.retarget(self.helper)
@@ -1031,15 +1087,44 @@ class KdeBackend:
     # -- teardown ----------------------------------------------------------- #
 
     def teardown(self):
+        """Stop the helper, then put the user's latest layout back (issue
+        #13, see restore_arguments). Idempotent, never raises."""
+        helper = self.helper
+        wanted = (users_layout(query_outputs(), helper.output_name)
+                  if helper is not None else [])
+        if self._stop_helper() and wanted:
+            self._restore_users_layout(helper.output_name, wanted)
+
+    def _stop_helper(self):
         """Stop the helper: KWin removes the output and moves its windows to
-        the remaining monitors. Idempotent, never raises."""
+        the remaining monitors. True if one was stopped. Never raises."""
         with self._layout_lock:
             helper, self.helper = self.helper, None
         if helper is None:
-            return
+            return False
         try:
             helper.stop()
         except Exception as error:
             log(f"warning: stopping the KWin helper failed ({error})")
-            return
+            return False
         log(f"removed the KWin virtual output {helper.output_name}")
+        return True
+
+    def _restore_users_layout(self, own_name, wanted):
+        """Once KWin no longer lists our output, give the user's monitors
+        `wanted` if KWin brought back an older layout."""
+        deadline = time.monotonic() + GONE_TIMEOUT
+        outputs = query_outputs()
+        while any(output.name == own_name for output in outputs):
+            if time.monotonic() > deadline:
+                return                      # still there: leave it to KWin
+            time.sleep(0.1)
+            outputs = query_outputs()
+        arguments = restore_arguments(outputs, wanted)
+        if not arguments:
+            return
+        try:
+            run_kscreen_doctor(arguments)
+            log("put your monitor layout back")
+        except RuntimeError as error:
+            log(f"warning: could not put your monitor layout back ({error})")

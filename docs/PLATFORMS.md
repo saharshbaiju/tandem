@@ -248,12 +248,15 @@ from Packman) provides the encoder.
    monitor, with a connector such as `Meta-0`, as soon as the format is negotiated.
 4. The daemon notices the new connector in `DisplayConfig.GetCurrentState` and
    calls `ApplyMonitorsConfig` with the *temporary* method, to place it on the
-   configured side of the primary monitor and set its scale. Every other monitor
-   is sent back exactly as it is: mode, scale, rotation, primary flag, position,
-   underscanning, HDR (`color-mode`) and RGB range. If the spot beside the
-   primary is taken, the phone goes to the outer edge of the layout on that side.
-   Nothing is sent when the layout is already right. The daemon keeps checking
-   for a few seconds, because Mutter sometimes re-creates the monitor under a new
+   configured side of the primary monitor and set its scale. Adding a monitor
+   makes GNOME reset every other monitor to its default layout (preferred mode,
+   often 60 Hz, default scale, no rotation, side by side). So the daemon saves
+   your layout before step 1 and sends it back here: mode and refresh rate,
+   scale, rotation, primary flag and position, plus underscanning, HDR
+   (`color-mode`) and RGB range. If the spot beside the primary is taken, the
+   phone goes to the outer edge of the layout on that side. Nothing is sent
+   when the layout is already right. The daemon keeps checking for a few
+   seconds, because Mutter sometimes re-creates the monitor under a new
    connector name. Live side or scale changes from the TUI repeat this step
    without restarting the stream.
 5. H.264 from the encoder goes through `h264parse`, which puts SPS and PPS before
@@ -286,6 +289,19 @@ down, motion and up at the expected positions). Two fingers get separate IDs. A
 finger left down when the client disconnects is lifted. A client with the wrong key
 injects nothing.
 
+On 2026-12-01, issue #13 was tested on Fedora 44 (Mutter 50.6) and Fedora 43
+(Mutter 49.8), headless in Docker with two monitors, the real daemon and
+OpenH264. The test set one monitor to scale 1.25, the other rotated, on the left
+and primary. Before the fix, starting Tandem undid the rotation and moved the
+monitors, and on Mutter 50 a layout change in the middle of a session froze the
+stream (54 KB of video while the pointer moved, then 41 bytes). With the fix, the
+layout is the same before, during and after Tandem. A change made during the
+session is kept, and stays after Tandem stops. The stream keeps every frame (33
+of 33 a second while the pointer moves), with exactly one capture restart after
+placing and one after the change. The same run found that on PyGObject 3.54
+(Fedora 43) every touch, key and pointer event was dropped, because the D-Bus
+worker's callback raised `TypeError`. That is fixed too.
+
 When the daemon exits for any reason, its D-Bus connection closes. Mutter then
 removes the monitor and moves its windows back. Nothing needs cleaning up.
 
@@ -304,6 +320,15 @@ once.
 **Display settings.** While Tandem runs, the virtual monitor appears in *Settings
 → Displays* like any other monitor. You can drag it there too. Placement made by
 Tandem is temporary. It never changes `~/.config/monitors.xml`.
+
+Changes you make in *Settings → Displays* while Tandem runs are kept: Tandem
+follows them, and when it stops it puts your latest layout back (GNOME itself
+would go back to the layout saved before Tandem started). After any display
+change, the daemon restarts its capture, which the phone sees as a short
+pause. From GNOME 50 the virtual monitor's stream sends no new frames after a
+display change, and a new capture is the way to get them again. The log says
+`display settings changed; restarting capture …`. See
+[ARCHITECTURE.md](ARCHITECTURE.md) for the details.
 
 ---
 
@@ -364,7 +389,21 @@ Tandem changes your monitors.
 **Stopping.** The output exists exactly as long as the helper's Wayland
 connection. When the daemon stops, or is killed (the helper gets SIGTERM from the
 kernel, and end of input), KWin removes the output and moves its windows back.
-Nothing needs cleaning up, so `--keep-output` does not apply.
+`--keep-output` does not apply.
+
+**Your layout (issue #13).** Tandem never changes your other monitors' modes,
+refresh rates, scales or rotations, and moves them only for the left and up
+case above. KWin keeps one saved layout per set of connected monitors, though,
+so a change you make in *System Settings → Display & Monitor* while Tandem runs
+is saved for the set that includes the phone. When the phone's output goes,
+KWin brings back the layout from before Tandem started. So on a clean stop the
+daemon reads your layout just before removing the output, and once KWin has
+removed it, sets back whatever KWin changed: mode (by size and refresh rate,
+since kscreen-doctor's mode ids change), scale, rotation, position (with the
+room made for the phone taken out) and the primary monitor. The log says
+`put your monitor layout back`. If a monitor was plugged in or out meanwhile,
+KWin's own layout is kept. A display change during a session doesn't interrupt
+the stream on KWin, so no capture restart is needed there.
 
 **KWin 6.7 and KDE bug 527747.** After the phone's monitor is disabled (Meta+P
 *Built-in only*, or the display settings), KWin 6.7 closes it, and every later
@@ -384,6 +423,13 @@ daemon's GOP replay.
 KWin's permission check). Placement on the right, a live move to the left and
 back, taps landing at the exact point, encoder restarts, SIGTERM and SIGKILL cleanup, and the
 bug 527747 recovery all passed.
+
+On 2026-12-02, issue #13 was tested in the same containers with two monitors
+(one rotated and primary, the other at scale 1.25). Starting Tandem left both
+exactly as they were on both KWin versions, and a layout change in the middle
+of a session did not slow the stream (41 fps before and after on KWin 6.8.2).
+Before the fix, stopping Tandem brought back the layout from before that
+change. With the fix, the latest layout stays.
 
 ---
 
@@ -451,6 +497,10 @@ phone's vendor. The pairing QR code then includes that address.
 | KDE: monitor on the wrong side, `warning: could not place virtual monitor` | `kscreen-doctor` failed (it is in `libkscreen` / `libkscreen-bin`). The stream keeps working; drag the monitor in *System Settings → Display & Monitor* |
 | GNOME: `could not create the virtual monitor` | GNOME is older than 40, or Mutter's ScreenCast interface is unavailable. Check with `gdbus introspect --session -d org.gnome.Mutter.ScreenCast -o /org/gnome/Mutter/ScreenCast` |
 | GNOME: monitor appears on the wrong side | The log shows `could not place virtual monitor (…)`. Drag it in *Settings → Displays*. The stream keeps working |
+| GNOME: my other monitors moved, changed scale or dropped to 60 Hz when Tandem started | GNOME resets every monitor when one is added, and Tandem puts your layout back right after (the log says `placed …`). If it stays changed, the log shows `could not place virtual monitor (…)`; attach `~/.local/state/tandem/tandemd.log` to a bug report |
+| GNOME: the phone's picture froze after I changed display settings | GNOME 50 stops sending frames to a virtual monitor after a display change, so the daemon restarts its capture (the log says `display settings changed; restarting capture …`). If the picture stays frozen and that line is missing, attach `~/.local/state/tandem/tandemd.log` to a bug report |
+| KDE: after Tandem stopped, my monitors went back to an older arrangement | KWin restores the layout it saved before Tandem started; Tandem now puts your latest one back (the log says `put your monitor layout back`). A `could not put your monitor layout back (…)` line says what kscreen-doctor refused |
+| GNOME: touch, typing or pointer mode do nothing (Fedora 43 and other distributions with PyGObject older than 3.56) | Versions before this fix dropped every input event there. Update Tandem |
 | Hyprland: resolution or scale ignored | Hyprland 0.55 and later need `hyprctl eval`. The daemon uses it automatically. Check that `hyprctl eval 'return 1'` prints `ok` |
 | Hyprland: `Unsupported format: bgra` or `Cannot create hw frames context` | The encoder is on a different GPU from Hyprland. With `--encoder auto`, Tandem follows the compositor, so check the daemon's `encoder:` log line |
 | Hyprland: *"invalid scale"* or *"EXT-1 overlaps"* popup | Tandem snaps the scale to a value Hyprland accepts. If you still see the popup, two daemons are running. The new one waits for the old one to exit |

@@ -1550,6 +1550,8 @@ def main():
                                   phone_input)
         restart_evt = threading.Event()
         broadcaster.keyframes = KeyframeSource(backend, restart_evt.set)
+        if hasattr(backend, "request_capture_restart"):
+            backend.request_capture_restart = restart_evt.set
         between_runs = None
         if args.fit_device:
             fit = device_fit.DeviceFit(lambda: (args.width, args.height),

@@ -286,3 +286,66 @@ class PrimaryMonitorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RestoreLayoutTest(unittest.TestCase):
+    """Issue #13: KWin stores a layout per set of monitors, so a change the
+    user made while Tandem ran is lost when our output goes; teardown puts
+    it back."""
+
+    def test_users_layout_drops_our_output_and_the_room_made_for_it(self):
+        outputs = [output(TANDEM, x=0), output("A", x=1280), output(
+            "B", x=3200, width=1080, height=1920, rotation=2)]
+        layout = by_name(kde.users_layout(outputs, TANDEM))
+        self.assertEqual(set(layout), {"A", "B"})
+        self.assertEqual((layout["A"].x, layout["B"].x), (0, 1920))
+
+    def test_nothing_to_do_when_kwin_kept_the_layout(self):
+        wanted = [output("A", x=0), output("B", x=1920)]
+        self.assertEqual(kde.restore_arguments(wanted, wanted), [])
+
+    def test_an_older_layout_is_put_back(self):
+        wanted = [output("A", x=0, scale=1.25, priority=1),
+                  output("B", x=1536, width=1080, height=1920, rotation=2,
+                         refresh=144.0)]
+        older = [output("A", x=1920, scale=1.0, priority=2),
+                 output("B", x=0, rotation=1, priority=1)]
+        self.assertEqual(kde.restore_arguments(older, wanted), [
+            "output.A.scale.1.25", "output.A.position.0,0",
+            "output.B.mode.1080x1920@144", "output.B.rotation.left",
+            "output.B.position.1536,0", "output.A.priority.1"])
+
+    def test_a_monitor_plugged_in_or_out_is_left_to_kwin(self):
+        wanted = [output("A", x=0), output("B", x=1920)]
+        now = [output("A", x=1920), output("C", x=0)]
+        self.assertEqual(kde.restore_arguments(now, wanted), [])
+        self.assertEqual(kde.restore_arguments(now[:1], wanted), [])
+
+    def test_teardown_restores_once_our_output_is_gone(self):
+        backend = kde.KdeBackend(mock.Mock())
+        backend.helper = mock.Mock(output_name=TANDEM)
+        with_ours = [output("A", x=0), output("B", x=1920),
+                     output(TANDEM, x=3840)]
+        older = [output("A", x=1920), output("B", x=0)]
+        answers = iter([with_ours, with_ours, older])
+        with mock.patch.object(kde, "query_outputs",
+                               side_effect=lambda: next(answers)), \
+             mock.patch.object(kde, "run_kscreen_doctor") as run, \
+             mock.patch.object(kde.time, "sleep"):
+            backend.teardown()
+        run.assert_called_once_with(["output.A.position.0,0",
+                                     "output.B.position.1920,0"])
+        self.assertIsNone(backend.helper)
+
+    def test_teardown_leaves_a_lingering_output_alone(self):
+        backend = kde.KdeBackend(mock.Mock())
+        backend.helper = mock.Mock(output_name=TANDEM)
+        with_ours = [output("A"), output(TANDEM, x=1920)]
+        clock = iter(range(0, 100))
+        with mock.patch.object(kde, "query_outputs", return_value=with_ours), \
+             mock.patch.object(kde, "run_kscreen_doctor") as run, \
+             mock.patch.object(kde.time, "sleep"), \
+             mock.patch.object(kde.time, "monotonic",
+                               side_effect=lambda: next(clock)):
+            backend.teardown()
+        run.assert_not_called()

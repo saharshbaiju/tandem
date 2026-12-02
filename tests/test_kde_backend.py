@@ -278,6 +278,11 @@ class KdeBackendSetupTest(FakeHelperCase):
         patcher = mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Putting the layout back on teardown is covered by test_kde_layout;
+        # with these fake outputs our output never leaves the list.
+        patcher = mock.patch.object(kde.KdeBackend, "_restore_users_layout")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def fake_outputs(self):
         return [kde.KscreenOutput(f"Virtual-{name}", True, True, 0, 0, 2400,

@@ -21,7 +21,7 @@ tests do run real programs, all harmless:
 * the real libxkbcommon, through `ctypes`, for the keyboard layout lookups
   (skipped where it isn't installed).
 
-There are 355 tests.
+There are 388 tests.
 
 Run them from the repository root with the system Python (the one Tandem
 itself runs on):
@@ -58,8 +58,10 @@ pairing key, certificate or config.
 | `test_tui_log_and_encoder.py` | the Encoder setting reaching the daemon, the daemon log file (`~/.local/state/tandem/tandemd.log`, one per TUI session), and the live view wrapping log lines instead of cutting them off |
 | `test_layout.py` | `backends/layout.py`: `place_beside`, `valid_scale`, the side phrases in log messages |
 | `test_gnome_capture.py` | the GNOME backend's `start_capture` / `stop_capture` command line and process handling |
+| `test_gnome_layout.py` | issue #13: the user's layout (mode, refresh rate, scale, rotation, position, primary) put back around the virtual monitor after Mutter's default layout; Mutter's layout kept when a monitor was unplugged or added since, a saved mode is gone, the saved layout has a gap, or the layout mode can't be switched; every layout sent checked against Mutter's rules (one primary, no overlaps, no detached monitor); the layout restored when Tandem stops; which display changes become the saved layout; capture restarts after a display change and after Tandem's own placement, never for the echo of its own change, and only once with a Mutter that makes a new monitor for every pipeline |
+| `test_gnome_dbus_worker.py` | `_DBusWorker`, the thread GNOME input and the layout watcher run their D-Bus calls on: calls run in order on it, also with PyGObject before 3.56, which passes the source callback an argument |
 | `test_core_dispatch.py` | `core.DEPS` rows and the functions that ask the backend's hooks: `touch_setup_check`, `remove_virtual_output`, `primary_monitor_desc` |
-| `test_kde_layout.py` | `backends/kde.py`: parsing `kscreen-doctor -j` (fixtures in `fixtures/kde/`) and placement planning, including the left/up shift and the primary fix |
+| `test_kde_layout.py` | `backends/kde.py`: parsing `kscreen-doctor -j` (fixtures in `fixtures/kde/`) and placement planning, including the left/up shift and the primary fix, and putting the user's latest layout back on teardown (issue #13: mode by name, a changed set of monitors left to KWin, an output that lingers left alone) |
 | `test_kde_backend.py` | the KDE backend against a fake helper that speaks the real line protocol: setup, retries, capture, touch lines, teardown |
 | `test_kde_kwin_helper.py` | `backends/kwin_helper.py`: paths, the rebuild decision, the desktop entry, and a real build when a compiler and the Wayland headers are installed |
 | `test_system.py` | `backends/system.py`: atomic file replacement, the process behind a UNIX socket, a process's command line and environment from a fake `/proc` |

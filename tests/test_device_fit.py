@@ -311,10 +311,13 @@ class GnomeResizeTest(unittest.TestCase):
 
         def setup():
             backend.remote_desktop, backend.stream = "/rd/2", "/stream/2"
-        with mock.patch.object(backend, "teardown") as teardown, \
+        with mock.patch.object(backend, "_stop_session") as stop_session, \
+             mock.patch.object(backend, "_restore_users_layout") as restore, \
              mock.patch.object(backend, "setup", side_effect=setup):
             backend.resize(2400, 1080)
-        teardown.assert_called_once()
+        stop_session.assert_called_once()
+        # A new monitor follows at once: no layout restore in between.
+        restore.assert_not_called()
         self.assertIsNone(backend.connector)        # found anew on placing
         backend._touch.retarget.assert_called_once_with("/rd/2", "/stream/2",
                                                         2400, 1080)
@@ -340,10 +343,13 @@ class KdeResizeTest(unittest.TestCase):
 
         def setup():
             backend.helper = new_helper
-        with mock.patch.object(backend, "teardown") as teardown, \
+        with mock.patch.object(backend, "_stop_helper") as stop_helper, \
+             mock.patch.object(backend, "_restore_users_layout") as restore, \
              mock.patch.object(backend, "setup", side_effect=setup):
             backend.resize(2400, 1080)
-        teardown.assert_called_once()
+        stop_helper.assert_called_once()
+        # A new output follows at once: no layout restore in between.
+        restore.assert_not_called()
         backend._touch.retarget.assert_called_once_with(new_helper)
 
     def test_kwin_touch_goes_to_the_new_helper(self):

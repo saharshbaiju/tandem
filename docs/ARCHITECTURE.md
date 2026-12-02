@@ -306,10 +306,17 @@ then places it with `ApplyMonitorsConfig` using the *temporary* method. That
 writes nothing to `monitors.xml` and shows no "keep changes?" dialog. The
 layout is rebuilt in one step (`place_monitor`):
 
-- Every other monitor is sent back exactly as Mutter reports it: mode id,
-  scale, transform, primary flag, relative position, and, when Mutter reports
-  them, underscanning, `color-mode` (HDR) and `rgb-range`. The whole layout is
-  only shifted so its top-left corner is at `0,0`, which Mutter requires.
+- Every other monitor gets the **user's own layout** back (`SavedLayout`, see
+  below): mode id (so its refresh rate), scale, transform, primary flag and
+  relative position. This is all or nothing, because mixing saved positions
+  with Mutter's would overlap or leave gaps. It happens only when exactly the
+  saved monitors are connected, each still offers its saved mode, the saved
+  layout mode can be used, and the result passes the checks Mutter makes
+  (`_acceptable`: no overlaps, every monitor sharing an edge with the rest).
+  Otherwise every other monitor is sent back as Mutter reports it.
+  Underscanning, `color-mode` (HDR) and `rgb-range` are always kept when
+  Mutter reports them. The whole layout is only shifted so its top-left corner
+  is at `0,0`, which Mutter requires.
 - EXT goes beside the anchor, the primary monitor (or the top-left-most one
   when there is no primary), on the chosen side (`place_beside`). If the spot
   flush against the anchor is taken, EXT goes to the outermost edge of the
@@ -330,6 +337,54 @@ After capture starts, the placement thread (`_place_when_ready`) polls every
 placement. Mutter sometimes re-creates the virtual monitor under a new
 connector name, and that late copy still gets placed. A lock keeps that thread
 and a live side change from applying on the same serial.
+
+**The user's layout (issue #13).** When a monitor appears that no configuration
+in `monitors.xml` covers, Mutter replaces the *whole* layout with its default
+"linear" one (`meta_monitor_manager_ensure_configured` falls through to
+`create_linear`): every monitor at its preferred mode, which is often 60 Hz, a
+computed default scale (1.25 can become 1), no rotation, and all of them side
+by side from the primary. Tandem's virtual monitor is such a monitor every
+time, so before it is created, `setup()` saves the layout as it is
+(`SavedLayout.from_state`), and `place_monitor` puts it back while placing EXT.
+
+The saved layout follows the user. The backend listens for DisplayConfig's
+`MonitorsChanged` on its own D-Bus worker thread (`_on_monitors_changed`).
+Placement counts as done only when the placement thread's settle window ends
+(`_settled`), and only for the pipeline that is still running: a thread whose
+encoder was restarted stops without touching shared state. Changes before then
+are Mutter's and Tandem's own, and are ignored. After that, a change that keeps
+the same set of monitors is the user's
+(made in *Settings → Displays*) and becomes the saved layout. A change where a
+monitor came or went is Mutter's default layout and is never saved. The echo of
+Tandem's own `ApplyMonitorsConfig` is recognised by comparing the new state with
+the one recorded right after placing (`_last_layout`), and ignored.
+
+When Tandem stops, Mutter lays out the remaining monitors from `monitors.xml`.
+A change the user made while Tandem ran isn't there, because GNOME stored it
+for a set of monitors that included Tandem's. So `teardown()` waits for EXT to
+disappear and sends the saved layout once more (`restore_layout`), only when
+the saved layout still fits, by the same rules as above. A resize (fit to
+device) skips this step, because a new monitor follows at once.
+
+**Restarting capture after display changes.** After every display change,
+Mutter renegotiates each screen-cast stream's format. From GNOME 50 (tested with
+Mutter 50.6), a virtual monitor's stream then sends no new frame: `pipewiresrc`
+pauses, gets the same format again, goes back to streaming, and receives nothing.
+The phone stays connected but its picture freezes. After Tandem's own placement
+the stream doesn't stop, but it loses about a third of its frames. A new
+pipeline on the same PipeWire node gets every frame again, so the backend asks
+tandemd for a capture restart through `request_capture_restart`, an attribute
+tandemd sets to `restart_evt.set`:
+
+- after a real display change seen by `_on_monitors_changed`;
+- after its own placement sent a change (`_restart_after_own_change`). This is
+  asked for once: if the restarted pipeline has to change the layout again (a
+  Mutter that makes a new monitor for each pipeline), no second restart is
+  asked for, so restarts can't loop. The guard is reset only when a whole
+  settle window passes without the pipeline sending a change, and by a live
+  side or scale change from the TUI.
+
+Mutter 49 doesn't freeze, and the restart costs it nothing beyond one keyframe.
 
 The virtual monitor lives exactly as long as the daemon's D-Bus connection.
 When the daemon exits, even if it was killed, Mutter removes the monitor and
@@ -405,6 +460,20 @@ how the daemon uses them.
   and relative position, so the layout's top-left corner is 0,0. Moving the
   phone back, or stopping, reverses the shift. This is the only case where
   Tandem moves the user's monitors, and the log says so.
+- **Putting the layout back (issue #13).** KWin stores one layout per set of
+  connected outputs (`kwinoutputconfig.json`). A change the user makes while
+  Tandem runs is stored for the set that includes `Virtual-Tandem`, so when
+  our output goes KWin applies the set without it, which is the layout from
+  before Tandem started. `teardown()` therefore reads `users_layout()` (every
+  active output except ours, shifted back to 0,0 so the room made for a phone
+  on the left or above is taken out), stops the helper, waits up to 3 s for
+  kscreen-doctor to stop listing our output, and applies
+  `restore_arguments()`: mode (by `WxH@Hz`, because kscreen-doctor's mode ids
+  are renumbered when KWin rebuilds the mode list), scale, rotation, position
+  and primary, only for what differs. Nothing is sent if the set of outputs
+  changed meanwhile. `resize()` (fit to device) only stops the helper, because
+  a new output follows at once. KWin keeps streaming through a display change,
+  so unlike GNOME no capture restart is needed.
 - **KDE bug 527747.** On KWin 6.7, once an output has been disabled, every later
   output of that name fails with `Could not find output`. The daemon then tries
   `Tandem-2` … `Tandem-5` and logs why. KWin sends that reason through

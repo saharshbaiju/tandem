@@ -204,45 +204,199 @@ def _apply_props(mprops):
     return out
 
 
-def place_monitor(bus, connector, side, scale):
-    """Put `connector` on `side` of the primary monitor and set its scale.
+class SavedLayout:
+    """The user's own monitor layout, kept so it can be put back (issue #13).
 
-    Mutter applies a whole layout at once, so every other monitor is re-sent
-    exactly as GetCurrentState reports it: same mode, scale, transform,
-    primary flag, position (relative to each other) and per-monitor settings
-    such as underscan and HDR colour mode. The layout is then shifted so its
-    top-left is 0,0, which Mutter requires. Nothing is sent if the virtual
-    monitor is already where it should be. Returns True if a change was sent.
+    When a monitor appears that no configuration in monitors.xml covers, and
+    Tandem's virtual monitor is such a monitor every time, Mutter replaces
+    the whole layout with its default "linear" one
+    (meta_monitor_manager_ensure_configured -> create_linear): every monitor
+    at its preferred mode (often 60 Hz), a computed default scale, no
+    rotation, lined up left to right from the primary. The user's layout is
+    gone before Tandem places anything, so it is saved before the virtual
+    monitor is created and place_monitor() restores it.
+
+    `logical_monitors` is a tuple of (x, y, scale, transform, primary,
+    connectors), `modes` maps each connector to its mode id, and
+    `layout_mode` is Mutter's layout mode the coordinates are in (or None).
     """
-    serial, monitors, logicals, props = display_state(bus)
-    physical = props.get("layout-mode", 1) == 2
 
-    current = {}            # connector -> (mode_id, w, h, scales, apply props)
+    def __init__(self, logical_monitors, modes, layout_mode):
+        self.logical_monitors = tuple(logical_monitors)
+        self.modes = dict(modes)
+        self.layout_mode = layout_mode
+
+    @classmethod
+    def from_state(cls, state, leave_out=()):
+        """The layout GetCurrentState reports, without the connectors in
+        `leave_out` (Tandem's own monitor)."""
+        _serial, monitors, logicals, props = state
+        modes = {}
+        for spec, monitor_modes, _mprops in monitors:
+            for mode_id, *_details, mode_props in monitor_modes:
+                if mode_props.get("is-current"):
+                    modes[spec[0]] = mode_id
+        kept = []
+        for x, y, scale, transform, primary, specs, _lprops in logicals:
+            conns = tuple(s[0] for s in specs if s[0] not in leave_out)
+            if conns:
+                kept.append((x, y, scale, transform, bool(primary), conns))
+        modes = {c: m for c, m in modes.items() if c not in leave_out}
+        return cls(kept, modes, props.get("layout-mode"))
+
+    def __eq__(self, other):
+        return (isinstance(other, SavedLayout)
+                and (self.logical_monitors, self.modes, self.layout_mode)
+                == (other.logical_monitors, other.modes, other.layout_mode))
+
+    def __repr__(self):
+        return (f"SavedLayout({self.logical_monitors!r}, {self.modes!r}, "
+                f"{self.layout_mode!r})")
+
+
+def _restore_saved(lms, current, available, saved, ours=()):
+    """`lms` with every monitor but `ours` laid out as saved, or None.
+
+    All or nothing: mixing saved positions with Mutter's would overlap or
+    leave gaps, which Mutter rejects. So None (keep Mutter's layout) unless
+    exactly the saved monitors are connected, besides ours, and each still
+    offers its saved mode. `current` is updated with the saved modes; pass
+    a copy when None is possible.
+    """
+    others = {c for lm in lms for c in lm["conns"]} - set(ours)
+    if others != {c for *_, conns in saved.logical_monitors for c in conns}:
+        return None                     # a monitor came or went since
+    if any(saved.modes.get(c) not in available[c] for c in others):
+        return None                     # a saved mode is no longer offered
+    for c in others:
+        mode_id = saved.modes[c]
+        current[c] = (mode_id, *available[c][mode_id], current[c][4])
+    restored = [{"x": x, "y": y, "scale": scale, "transform": transform,
+                 "primary": primary, "conns": list(conns)}
+                for x, y, scale, transform, primary, conns
+                in saved.logical_monitors]
+    return restored + [lm for lm in lms if not others & set(lm["conns"])]
+
+
+def _read_layout(state):
+    """GetCurrentState as working values: (current, available, lms).
+
+    current:   connector -> (mode_id, w, h, scales, apply props)
+    available: connector -> {mode_id: (w, h, scales)}
+    lms:       logical monitors as dicts (x, y, scale, transform, primary,
+               conns), ready to be changed and sent back
+    """
+    _serial, monitors, logicals, _props = state
+    current, available = {}, {}
     for spec, modes, mprops in monitors:
+        available[spec[0]] = {}
         for mid, w, h, _rate, _pref, scales, modeprops in modes:
+            available[spec[0]][mid] = (w, h, scales)
             if modeprops.get("is-current"):
                 current[spec[0]] = (mid, w, h, scales, _apply_props(mprops))
-
-    lms = []
-    for x, y, sc, transform, primary, specs, _lp in logicals:
-        lms.append({"x": x, "y": y, "scale": sc, "transform": transform,
-                    "primary": primary, "conns": [s[0] for s in specs]})
-    ext = next((lm for lm in lms if connector in lm["conns"]), None)
-    if ext is None or connector not in current:
-        raise RuntimeError(f"virtual monitor {connector} not in layout yet")
+    lms = [{"x": x, "y": y, "scale": sc, "transform": transform,
+            "primary": primary, "conns": [s[0] for s in specs]}
+           for x, y, sc, transform, primary, specs, _lp in logicals]
     if any(c not in current for lm in lms for c in lm["conns"]):
         raise RuntimeError("a monitor has no current mode (layout changing)")
+    return current, available, lms
 
-    def layout():
-        """The layout as plain values, normalised to 0,0, for comparison."""
-        minx = min(lm["x"] for lm in lms)
-        miny = min(lm["y"] for lm in lms)
-        return [(lm["x"] - minx, lm["y"] - miny, float(lm["scale"]),
-                 lm["transform"], bool(lm["primary"]), tuple(lm["conns"]))
-                for lm in lms]
 
-    before = layout()
+def _rect(lm, current, physical):
+    """(x, y, w, h) of a logical monitor, in layout coordinates."""
+    _mid, w, h, _sc, _p = current[lm["conns"][0]]
+    if lm["transform"] % 2:                       # 90 / 270 degrees
+        w, h = h, w
+    if not physical:
+        w, h = int(round(w / lm["scale"])), int(round(h / lm["scale"]))
+    return lm["x"], lm["y"], w, h
 
+
+def _touching(a, b):
+    """True if rectangles a and b share a stretch of edge."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    side_by_side = ((ax + aw == bx or bx + bw == ax)
+                    and ay < by + bh and by < ay + ah)
+    stacked = ((ay + ah == by or by + bh == ay)
+               and ax < bx + bw and bx < ax + aw)
+    return side_by_side or stacked
+
+
+def _acceptable(rects):
+    """What Mutter accepts: no two monitors overlap, and every monitor is
+    connected to the rest through shared edges."""
+    if any(_overlaps(a, b) for i, a in enumerate(rects)
+           for b in rects[i + 1:]):
+        return False
+    reached, todo = {0}, [0]
+    while todo:
+        i = todo.pop()
+        for j, r in enumerate(rects):
+            if j not in reached and _touching(rects[i], r):
+                reached.add(j)
+                todo.append(j)
+    return len(reached) == len(rects)
+
+
+def _layout_values(lms, current):
+    """The layout as plain values, shifted to start at 0,0 (Mutter requires
+    it), in a fixed order: to compare, and to send."""
+    minx = min(lm["x"] for lm in lms)
+    miny = min(lm["y"] for lm in lms)
+    return sorted((lm["x"] - minx, lm["y"] - miny, float(lm["scale"]),
+                   lm["transform"], bool(lm["primary"]),
+                   tuple((c, current[c][0]) for c in lm["conns"]))
+                  for lm in lms)
+
+
+def _send_layout(bus, state, values, current, layout_mode):
+    """ApplyMonitorsConfig with `values` (from _layout_values), temporary:
+    nothing is written to monitors.xml and no dialog is shown."""
+    serial, _monitors, _logicals, props = state
+    config = [(x, y, sc, transform, primary,
+               [(c, mode, current[c][4]) for c, mode in conns])
+              for x, y, sc, transform, primary, conns in values]
+    global_props = {}
+    if props.get("supports-changing-layout-mode") and "layout-mode" in props:
+        # Without it Mutter falls back to its *default* layout mode, which
+        # may not be the one our coordinates were computed in.
+        global_props["layout-mode"] = GLib.Variant("u", layout_mode)
+    _call(bus, DC_BUS, DC_PATH, DC_IFACE, "ApplyMonitorsConfig",
+          GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
+                       (serial, APPLY_TEMPORARY, config, global_props)))
+
+
+def _saved_layout_mode(state, saved):
+    """The layout mode the saved positions can be sent in, or None when
+    they can't: they are in another mode and this Mutter can't switch."""
+    props = state[3]
+    current = props.get("layout-mode", 1)
+    wanted = current if saved.layout_mode is None else saved.layout_mode
+    if wanted != current and not props.get("supports-changing-layout-mode"):
+        return None
+    return wanted
+
+
+def _with_saved(state, lms, current, available, saved, ours=()):
+    """(lms, current, layout mode) with the saved layout put back, or None
+    when it can't be (see _restore_saved). Works on copies."""
+    layout_mode = _saved_layout_mode(state, saved)
+    if layout_mode is None:
+        return None
+    current = dict(current)
+    restored = _restore_saved([dict(lm) for lm in lms], current, available,
+                              saved, ours)
+    if restored is None:
+        return None
+    return restored, current, layout_mode
+
+
+def _arrange(lms, current, connector, side, scale, state, physical):
+    """Put the logical monitor holding `connector` on `side` of the anchor
+    and give it `scale`; changes `lms` in place."""
+    props = state[3]
+    ext = next(lm for lm in lms if connector in lm["conns"])
     others = [lm for lm in lms if lm is not ext]
     if scale:
         supported = current[connector][3] or [1.0]
@@ -251,44 +405,83 @@ def place_monitor(bus, connector, side, scale):
             ext["scale"] = others[0]["scale"]
         else:
             ext["scale"] = min(supported, key=lambda s: abs(s - scale))
-
-    def rect(lm):
-        _mid, w, h, _sc, _p = current[lm["conns"][0]]
-        if lm["transform"] % 2:                   # 90 / 270 degrees
-            w, h = h, w
-        if not physical:
-            w, h = int(round(w / lm["scale"])), int(round(h / lm["scale"]))
-        return lm["x"], lm["y"], w, h
-
     if others:
         # The primary is the anchor (deterministic); if there's none, the
         # top-left-most monitor.
         anchor = next((lm for lm in others if lm["primary"]),
                       min(others, key=lambda lm: (lm["x"], lm["y"])))
+        rect = lambda lm: _rect(lm, current, physical)  # noqa: E731
         ext["x"], ext["y"] = place_beside(rect(anchor),
                                           [rect(lm) for lm in others],
                                           rect(ext)[2:], side)
-        if ext["primary"]:
+        if ext["primary"] or not any(lm["primary"] for lm in others):
             # Never leave the primary on the phone, and never leave the
             # layout without one (Mutter rejects a config with no primary).
             ext["primary"] = False
             anchor["primary"] = True
 
-    after = layout()
+
+def place_monitor(bus, connector, side, scale, saved=None):
+    """Put `connector` on `side` of the primary monitor and set its scale.
+
+    Mutter applies a whole layout at once, so every other monitor is re-sent
+    too. With `saved` (a SavedLayout), they get the user's layout back: mode
+    (so refresh rate), scale, rotation, primary flag and position, when the
+    saved layout still fits (_restore_saved) and the result is one Mutter
+    accepts. Otherwise they are re-sent exactly as GetCurrentState reports
+    them. Per-monitor settings such as underscan and HDR colour mode are
+    always kept. Nothing is sent if every monitor is already where it should
+    be. Returns True if a change was sent.
+    """
+    state = display_state(bus)
+    current, available, lms = _read_layout(state)
+    if not any(connector in lm["conns"] for lm in lms):
+        raise RuntimeError(f"virtual monitor {connector} not in layout yet")
+    before = _layout_values(lms, current)
+
+    arranged = None
+    restored = saved and _with_saved(state, lms, current, available, saved,
+                                     ours={connector})
+    if restored:
+        r_lms, r_current, r_mode = restored
+        _arrange(r_lms, r_current, connector, side, scale, state, r_mode == 2)
+        if _acceptable([_rect(lm, r_current, r_mode == 2) for lm in r_lms]):
+            arranged = restored
+    if arranged is None:                # no saved layout, or it didn't fit
+        mode = state[3].get("layout-mode", 1)
+        _arrange(lms, current, connector, side, scale, state, mode == 2)
+        arranged = lms, current, mode
+    lms, current, layout_mode = arranged
+
+    after = _layout_values(lms, current)
     if after == before:
         return False
+    _send_layout(bus, state, after, current, layout_mode)
+    return True
 
-    config = [(x, y, sc, transform, primary,
-               [(c, current[c][0], current[c][4]) for c in conns])
-              for x, y, sc, transform, primary, conns in after]
-    global_props = {}
-    if props.get("supports-changing-layout-mode") and "layout-mode" in props:
-        # Without it Mutter falls back to its *default* layout mode, which
-        # may not be the one our coordinates were computed in.
-        global_props["layout-mode"] = GLib.Variant("u", props["layout-mode"])
-    _call(bus, DC_BUS, DC_PATH, DC_IFACE, "ApplyMonitorsConfig",
-          GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",
-                       (serial, APPLY_TEMPORARY, config, global_props)))
+
+def restore_layout(bus, saved):
+    """Put the saved layout back after our monitor is gone.
+
+    Mutter lays out the remaining monitors from monitors.xml, which doesn't
+    have a change the user made in Settings while Tandem ran: that was
+    stored for a set of monitors that included ours. Only done when the
+    saved layout still fits (_restore_saved) and is one Mutter accepts;
+    otherwise Mutter's choice stands. Returns True if a change was sent.
+    """
+    state = display_state(bus)
+    current, available, lms = _read_layout(state)
+    restored = _with_saved(state, lms, current, available, saved)
+    if restored is None:
+        return False
+    r_lms, r_current, r_mode = restored
+    if not _acceptable([_rect(lm, r_current, r_mode == 2) for lm in r_lms]):
+        return False
+    before = _layout_values(lms, current)
+    after = _layout_values(r_lms, r_current)
+    if after == before:
+        return False
+    _send_layout(bus, state, after, r_current, r_mode)
     return True
 
 
@@ -627,6 +820,19 @@ class GnomeBackend:
         # apply_live (control thread) and the placement watcher can run at
         # once; two ApplyMonitorsConfig calls on one serial would fail.
         self._place_lock = threading.Lock()
+        # The user's layout, restored around our monitor (issue #13).
+        self._saved_layout = None
+        self._layout_watch = None       # (_DBusWorker, [subscription id])
+        # Every connector once our monitor is placed; None while placing.
+        self._placed_connectors = None
+        # The whole layout (ours included) as last placed or seen, to tell
+        # a real change from the echo of our own ApplyMonitorsConfig.
+        self._last_layout = None
+        # Set by tandemd: restarts the encoder (see _on_monitors_changed).
+        self.request_capture_restart = None
+        # A restart after our own placement was asked for and no placement
+        # since found the layout already right (_restart_after_own_change).
+        self._own_change_restart_used = False
 
     @staticmethod
     def missing():
@@ -643,6 +849,10 @@ class GnomeBackend:
         """
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self._before = connectors(self.bus)
+        if self._saved_layout is None:      # kept across resize()
+            self._saved_layout = SavedLayout.from_state(
+                display_state(self.bus))
+        self._own_change_restart_used = False   # a new monitor is placed
         if getattr(self.a, "touch", False):
             self._open_remote_desktop()
 
@@ -690,6 +900,72 @@ class GnomeBackend:
             raise RuntimeError("Mutter never announced the PipeWire stream")
         self.node = got["node"]
         log(f"mutter virtual monitor stream on pipewire node {self.node}")
+        self._watch_layout_changes()
+
+    def _watch_layout_changes(self):
+        """Follow changes the user makes to the layout while we run.
+
+        Without this, a layout chosen in Settings after Tandem started would
+        be undone the next time our monitor is placed (a capture restart or
+        a live side/scale change), back to the one saved in setup().
+        """
+        worker, subscription, bus = (_DBusWorker("tandem-monitor-layout"),
+                                     [], self.bus)
+
+        def subscribe():   # on the worker: signals arrive on its main loop
+            subscription.append(bus.signal_subscribe(
+                DC_BUS, DC_IFACE, "MonitorsChanged", DC_PATH, None,
+                Gio.DBusSignalFlags.NONE, self._on_monitors_changed))
+        worker.run(subscribe)
+        self._layout_watch = (worker, subscription)
+
+    def _stop_watching_layout(self):
+        """Unsubscribe and end the worker. Both run on the worker, after its
+        subscribe(), so the subscription is never missed; each watch keeps
+        its own id, so a resize's new watch is never the one removed."""
+        if self._layout_watch is None:
+            return
+        (worker, subscription), self._layout_watch = self._layout_watch, None
+        bus = self.bus
+        worker.run(lambda: [bus.signal_unsubscribe(s) for s in subscription])
+        worker.stop()
+
+    def _on_monitors_changed(self, *_signal):
+        """The display settings changed while we stream.
+
+        Two things follow, once our monitor is placed (changes while it is
+        being placed are Mutter's and ours) and only for a real change (not
+        the echo of our own placement):
+
+        * When no monitor came or went, the change is the user's, made in
+          Settings, so it becomes the saved layout and later placements
+          keep it. A monitor appearing or leaving is when Mutter puts in its
+          default layout, which must never be saved as the user's.
+        * The encoder is restarted. Mutter renegotiates every screen-cast
+          stream after a change, and from GNOME 50 a virtual monitor's
+          stream sends no frame after that: the phone stays connected but
+          its picture freezes. A new pipeline on the same stream gets frames
+          again.
+        """
+        placed = self._placed_connectors
+        if placed is None:
+            return
+        try:
+            state = display_state(self.bus)
+        except Exception:
+            return
+        with self._place_lock:
+            seen = SavedLayout.from_state(state)
+            if seen == self._last_layout:
+                return
+            self._last_layout = seen
+            if {spec[0] for spec, _modes, _props in state[1]} == placed:
+                self._saved_layout = SavedLayout.from_state(
+                    state, leave_out={self.connector})
+        if self.request_capture_restart:
+            log("display settings changed; restarting capture so the phone "
+                "keeps getting frames")
+            self.request_capture_restart()
 
     def _open_remote_desktop(self):
         """Create the RemoteDesktop session touch input needs (best effort)."""
@@ -721,7 +997,7 @@ class GnomeBackend:
         version. Mutter moves the windows that were on it to the other
         monitors. The touch surface is pointed at the new session.
         """
-        self.teardown()
+        self._stop_session()
         self.connector = None
         self.setup()
         if self._touch:
@@ -749,6 +1025,8 @@ class GnomeBackend:
         monitor and touch session belong to setup()/teardown(), not to this.
         """
         self.stop_capture()                 # never two encoders on one node
+        with self._place_lock:              # placed anew below
+            self._placed_connectors = None
         proc, stream = self.encoders.start(self.node)
         self.proc = proc
         # The placement thread gets *this* process: after a restart,
@@ -765,14 +1043,23 @@ class GnomeBackend:
         Mutter may drop the old virtual monitor and add a new one (possibly
         under a new connector name, at its default spot) once the new
         pipeline negotiates. place_monitor sends nothing when the monitor is
-        already in place, so re-checking is free of flicker.
+        already in place, so re-checking is free of flicker. The placement
+        counts as done (_settled) only when that window ends.
+
+        Everything here belongs to `proc`: once the encoder was restarted,
+        self.proc is the next one and this thread stops without touching
+        anything shared.
         """
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         deadline = time.monotonic() + 15
         settle_until = None
+        sent_change = False
         error = None
         while time.monotonic() < deadline and proc.poll() is None:
+            if proc is not self.proc:
+                return
             if settle_until and time.monotonic() > settle_until:
+                self._settled(proc, bus, sent_change)
                 return
             new = connectors(bus) - self._before
             if new:
@@ -783,34 +1070,74 @@ class GnomeBackend:
                     log(f"virtual monitor appeared as {connector}")
                 # Errors are expected while Mutter is still adding it to
                 # the layout; only the last one is worth reporting.
-                error = self._place(self.a.side, self.a.scale, bus)
+                changed, error = self._place(self.a.side, self.a.scale, bus)
                 if error is None:
                     settle_until = settle_until or time.monotonic() + 5
+                    if changed:
+                        sent_change = True
+                        self._restart_after_own_change()
             time.sleep(0.25)
         if settle_until is None and proc.poll() is None:
             log("warning: could not place virtual monitor "
                 f"({error or 'it never appeared in DisplayConfig'})")
 
+    def _settled(self, proc, bus, sent_change):
+        """Placement for `proc` is done: from now on display changes are
+        handled (_on_monitors_changed). A pipeline that sent no change at
+        all found the layout right, so a later change of ours may restart
+        the encoder again (_restart_after_own_change)."""
+        state = display_state(bus)
+        with self._place_lock:
+            if proc is not self.proc:       # restarted meanwhile
+                return
+            if not sent_change:
+                self._own_change_restart_used = False
+            self._last_layout = SavedLayout.from_state(state)
+            self._placed_connectors = {spec[0] for spec, _m, _p in state[1]}
+
     def apply_live(self, side, scale, bus=None):
         if not self.connector:
             return False
-        error = self._place(side, scale, bus)
+        changed, error = self._place(side, scale, bus)
         if error:
             log(f"warning: could not place virtual monitor ({error})")
+        elif changed:
+            self._own_change_restart_used = False  # asked for by the user
+            self._restart_after_own_change()
         return error is None
 
+    def _restart_after_own_change(self):
+        """Restart the encoder after our own ApplyMonitorsConfig.
+
+        It is a display change like any other: on GNOME 50 the stream then
+        loses frames (a third of them in testing) or stops, exactly as after
+        a change in Settings (_on_monitors_changed). Asked for once: if the
+        restarted capture has to change the layout again (a Mutter that makes
+        a new monitor for a new pipeline), there is no second restart, so
+        restarts can't loop. Allowed again once a whole placement window
+        passes without a change (_settled), or by a live change (apply_live).
+        """
+        if self._own_change_restart_used or not self.request_capture_restart:
+            return
+        self._own_change_restart_used = True
+        log("restarting capture after placing the monitor, so the phone "
+            "gets every frame")
+        self.request_capture_restart()
+
     def _place(self, side, scale, bus=None):
-        """place_monitor under the lock; returns None or the error."""
+        """place_monitor under the lock: (True if it sent a change, None),
+        or (False, the error)."""
         try:
             with self._place_lock:
-                changed = place_monitor(
-                    bus or Gio.bus_get_sync(Gio.BusType.SESSION, None),
-                    self.connector, side, scale)
+                bus = bus or Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                changed = place_monitor(bus, self.connector, side, scale,
+                                        self._saved_layout)
+                self._last_layout = SavedLayout.from_state(display_state(bus))
         except Exception as e:
-            return e
+            return False, e
         if changed:
             log(f"placed {self.connector} side={side} scale={scale}")
-        return None
+        return changed, None
 
     def stop_capture(self):
         """Stop the encoder only (the virtual monitor stays). Idempotent."""
@@ -818,10 +1145,33 @@ class GnomeBackend:
         stop_pipeline(proc)
 
     def teardown(self):
+        """Stop the session, then put the user's layout back (issue #13)."""
+        connector = self.connector
+        self._stop_session()
+        if self.bus and self._saved_layout:
+            self._restore_users_layout(connector)
+
+    def _restore_users_layout(self, connector):
+        """Once Mutter has removed our monitor, give the others the layout
+        the user last chose (restore_layout says why that's needed)."""
+        deadline = time.monotonic() + 3
+        while connector in connectors(self.bus):
+            if time.monotonic() > deadline:
+                return                      # still there: leave it to Mutter
+            time.sleep(0.1)
+        try:
+            if restore_layout(self.bus, self._saved_layout):
+                log("put your monitor layout back")
+        except Exception as e:
+            log(f"warning: could not put your monitor layout back ({e})")
+
+    def _stop_session(self):
         """Stop the session: Mutter removes the monitor and rehomes windows.
 
         A linked pair is stopped through the RemoteDesktop session.
         """
+        self._placed_connectors = None
+        self._stop_watching_layout()
         if self.bus and self.session:
             try:
                 if self.remote_desktop:

@@ -49,6 +49,11 @@ Optional:
                             getattr(backend, "request_keyframe", None): the
                             gst-launch based paths (gnome, xdph) can't take
                             events from outside, so they don't have it.
+    request_capture_restart  attribute, None until tandemd sets it to a
+                            function that restarts the encoder (stop_capture
+                            then start_capture). A backend that has it calls
+                            it when its capture stalls in a way only a new
+                            pipeline fixes (GNOME after a display change).
 
 Module-level hooks every backend module defines. The TUI and the installer
 call them (through module(name)) without a backend instance, often while no
