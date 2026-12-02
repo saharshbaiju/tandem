@@ -115,14 +115,13 @@ the computer.
 
 ### On the phone (Android 8 and newer)
 
-Download **`Tandem-<version>.apk`** from the
+Download **`Tandem.apk`** from the
 [latest release](https://github.com/saharshbaiju/tandem/releases/latest) on the
 phone, open it, and allow installs from your browser when asked.
 
 > **Previously used *Screen Extender* (amVD 0.4 or older)?** Tandem is a separate
 > app with its own package ID, so it installs next to the old one. Uninstall
-> *Screen Extender*, then scan the new QR code. The `-debug.apk` is a separate app
-> again, called *Tandem (debug)*, for testing.
+> *Screen Extender*, then scan the new QR code.
 
 ### Connect
 

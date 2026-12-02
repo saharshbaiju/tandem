@@ -5,8 +5,7 @@
 | Piece | Channel | What the user does |
 | --- | --- | --- |
 | PC side (Python, no build step) | `install.sh` from the `main` branch. It downloads the latest release's `tandem-linux.tar.gz`, or the `main` tarball if no release exists yet. `TANDEM_VERSION=<tag>` picks a specific release instead (see *Beta releases*) | `curl -fsSL https://raw.githubusercontent.com/saharshbaiju/tandem/main/install.sh \| bash`, then `tandem` |
-| Phone app | GitHub Releases: `Tandem-<version>.apk`, plus the same file as `Tandem.apk`, whose name never changes. The website's Download buttons open the release page, where the file is tapped. Chrome on Android can leave an APK fetched directly through GitHub's redirects stuck at 100 %. The APK is signed with the Tandem release key | Download on the phone, then install |
-| Debug app (for testers) | GitHub Releases: `Tandem-<version>-debug.apk`. Package `io.github.saharshbaiju.tandem.debug`, named *Tandem (debug)* | Installs next to the normal app. Used for logs and testing |
+| Phone app | GitHub Releases: one APK, `Tandem.apk`, whose name never changes, so `releases/latest/download/Tandem.apk`, the website and the installer's hint always point at it. The release page shows which version it is. Releases up to 0.9.1 also carried `Tandem-<version>.apk` (the same file) and a debug build. The website's Download buttons open the release page, where the file is tapped. Chrome on Android can leave an APK fetched directly through GitHub's redirects stuck at 100 %. The APK is signed with the Tandem release key | Download on the phone, then install |
 
 The installer does not depend on the distribution. It asks `linux/core.py` which
 packages are missing for this distribution and desktop, using the same list as the
@@ -41,6 +40,8 @@ a fallback (see `android/app/build.gradle.kts`).
 Debug builds use their own package ID (`applicationIdSuffix ".debug"`) and the name
 *Tandem (debug)*. A debug build and the release app install side by side, and they
 never replace each other.
+Debug builds are for development only (`adb install` from a local build) and
+are not published.
 
 ## Names
 
@@ -55,7 +56,7 @@ name is **Tandem**:
 | Command and install directory | `tandem`, `~/.local/share/tandem` | `install.sh` removes the old `amvd` install |
 | Config directory | `~/.config/tandem` | Moved on first run. Settings, pairing key and TLS certificate are kept |
 | System files | `70-tandem-uinput.rules`, `tandem-uinput.conf`, `90-tandem-usb-tether.network` | Older `amvd` system files keep working. Nothing to do |
-| Release assets | `Tandem-<v>.apk`, `tandem-linux.tar.gz` | Older releases used `amVD-<v>.apk` and `amvd-linux.tar.gz` |
+| Release assets | `Tandem.apk`, `tandem-linux.tar.gz` | Older releases used `amVD-<v>.apk` and `amvd-linux.tar.gz` |
 | GitHub repository | `saharshbaiju/tandem` | Renamed on GitHub. Releases, tags and stars were kept, and old URLs redirect |
 
 The 0.5.0 release notes describe the rename.
@@ -70,20 +71,18 @@ The 0.5.0 release notes describe the rename.
 
    ```bash
    V=0.7.0
-   (cd android && JAVA_HOME=/opt/android-studio/jbr ./gradlew assembleRelease assembleDebug)
+   (cd android && JAVA_HOME=/opt/android-studio/jbr ./gradlew assembleRelease)
    mkdir -p dist
-   cp android/app/build/outputs/apk/release/app-release.apk dist/Tandem-$V.apk
-   cp dist/Tandem-$V.apk dist/Tandem.apk          # the same app under a name that never changes
-   cp android/app/build/outputs/apk/debug/app-debug.apk dist/Tandem-$V-debug.apk
+   cp android/app/build/outputs/apk/release/app-release.apk dist/Tandem.apk
    tar --exclude=__pycache__ --exclude=linux/kwin-helper/build -czf dist/tandem-linux.tar.gz linux LICENSE NOTICE
-   (cd dist && sha256sum Tandem-$V.apk Tandem.apk Tandem-$V-debug.apk tandem-linux.tar.gz > SHA256SUMS)
+   (cd dist && sha256sum Tandem.apk tandem-linux.tar.gz > SHA256SUMS)
    ```
 
 3. Commit, tag and publish:
 
    ```bash
    git tag -a v$V -m "Tandem $V" && git push origin main v$V
-   gh release create v$V dist/Tandem-$V.apk dist/Tandem.apk dist/Tandem-$V-debug.apk \
+   gh release create v$V dist/Tandem.apk \
        dist/tandem-linux.tar.gz dist/SHA256SUMS \
        --title "Tandem $V" --notes-file <notes>
    ```
