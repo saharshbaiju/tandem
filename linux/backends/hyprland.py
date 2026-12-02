@@ -63,6 +63,10 @@ SETTLE_TIMEOUT = 1.5
 # mode and fail ("no more input formats" from pipewiresrc). Seen with
 # xdph + NVENC right after a fit-to-device resize; this pause avoids it.
 MODE_CHANGE_SETTLE = 0.5
+# Stopping an encoder: SIGTERM, then SIGKILL after this long; then at most
+# this long again for the kernel to take the killed process away.
+ENCODER_STOP_GRACE = 2.0
+ENCODER_KILL_WAIT = 2.0
 
 
 def log(*a):
@@ -511,7 +515,13 @@ def remove_output(name):
     Safe to call when the output is already gone (cleans up the rule only).
     """
     xdph.close_leftover_session()
-    kill_stale_capture(name)
+    if not kill_stale_capture(name):
+        # Removing it now is the freeze this function exists to avoid. The
+        # output stays (an empty extra monitor) rather than risk the desktop.
+        log(f"warning: not removing {name} while it is still being "
+            "captured; remove it later from the TUI, or with "
+            f"`hyprctl output remove {name}`")
+        return False
     mons = monitors()
     me = next((m for m in mons if m.get("name") == name), None)
     primary = primary_for(name)
@@ -528,6 +538,7 @@ def remove_output(name):
         hyprctl("output", "remove", name)
         log(f"removed headless output {name}")
     unbind_workspace(name)
+    return True
 
 
 class EventWatcher:
@@ -732,7 +743,11 @@ def encoder_candidates(requested, device):
     card = compositor_card()
     drv = gpu_driver(card) if card else None
     out = []
-    if requested == "auto" and drv == "nvidia":
+    # "NVENC" chosen in the settings means the same encoder as auto on
+    # NVIDIA, so it gets the zero-copy path too. Through wf-recorder,
+    # Hyprland copies every frame on its render thread (70 % of a core at
+    # 2772x1280@120), which slows the whole desktop on long sessions.
+    if requested in ("auto", "h264_nvenc") and drv == "nvidia":
         reason = xdph.unavailable_reason()
         if reason:
             log(f"zero-copy NVIDIA capture unavailable ({reason}); "
@@ -864,12 +879,37 @@ def capture_pids(output):
     return pids
 
 
-def kill_stale_capture(output, grace=2.0):
+def process_gone(pid):
+    """True once `pid` has exited, a zombie included: a zombie holds no
+    Wayland connection any more, only its exit status."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            state = f.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state in ("Z", "X")
+
+
+def wait_until_gone(pids, timeout):
+    """Wait up to `timeout` s for every pid to exit; the ones still alive."""
+    deadline = time.monotonic() + timeout
+    pids = [pid for pid in pids if not process_gone(pid)]
+    while pids and time.monotonic() < deadline:
+        time.sleep(0.05)
+        pids = [pid for pid in pids if not process_gone(pid)]
+    return pids
+
+
+def kill_stale_capture(output, grace=ENCODER_STOP_GRACE):
     """Stop any wf-recorder still recording `output` and wait until it is gone.
 
-    Waiting matters: removing a headless output while a client still has a
-    screencopy frame pending on it can freeze Hyprland (the "pressing d hangs
-    the system" bug). SIGTERM first, SIGKILL whatever outlives `grace`.
+    Returns True when none is left. Waiting matters: removing a headless
+    output while a client still has a screencopy frame pending on it can
+    freeze Hyprland (the "pressing d hangs the system" bug), so the caller
+    must not remove the output while this returns False. SIGTERM first,
+    SIGKILL whatever outlives `grace`, and then wait for that too: a killed
+    process holds its Wayland connection until the kernel has torn down its
+    GPU context, which can take a while with a busy NVIDIA driver.
     """
     pids = capture_pids(output)
     for pid in pids:
@@ -878,16 +918,29 @@ def kill_stale_capture(output, grace=2.0):
             log(f"stopping leftover wf-recorder pid {pid}")
         except OSError:
             pass
-    deadline = time.time() + grace
-    while pids and time.time() < deadline:
-        pids = [p for p in pids if os.path.exists(f"/proc/{p}")]
-        time.sleep(0.05)
+    pids = wait_until_gone(pids, grace)
     for pid in pids:
         try:
             os.kill(pid, signal.SIGKILL)
             log(f"killed wf-recorder pid {pid} (ignored SIGTERM)")
         except OSError:
             pass
+    pids = wait_until_gone(pids, ENCODER_KILL_WAIT)
+    for pid in pids:
+        log(f"warning: wf-recorder pid {pid} is still capturing {output} "
+            f"{grace + ENCODER_KILL_WAIT:g} s after being stopped")
+    return not pids
+
+
+def _discard(stream):
+    """Read `stream` to its end and throw the bytes away (stop_capture)."""
+    if stream is None:
+        return
+    try:
+        while os.read(stream.fileno(), 1 << 20):
+            pass
+    except (OSError, ValueError):
+        pass                        # closed under us: the stop is done
 
 
 PR_SET_PDEATHSIG = 1
@@ -1089,6 +1142,8 @@ class HyprlandBackend:
         cands = self._candidates()
         tried = []
         for i, cand in enumerate(cands):
+            if self._stopping():
+                raise RuntimeError("stopping")
             encoder, device, env, desc = cand
             if a.codec == "hevc":
                 encoder = encoder.replace("h264_", "hevc_").replace("264", "265")
@@ -1182,6 +1237,14 @@ class HyprlandBackend:
         threading.Thread(target=self._wf_log, args=(self.proc,),
                          daemon=True).start()
 
+    def _stopping(self):
+        """True once the daemon has been asked to stop (tandemd sets
+        `stop_requested`). Trying encoders can take many seconds; a stop in
+        the middle must not wait for it, or the TUI's grace runs out and it
+        SIGKILLs the daemon before the encoder is stopped."""
+        stop_requested = getattr(self, "stop_requested", None)
+        return bool(stop_requested and stop_requested())
+
     def _fails_to_start(self, grace=4.0):
         """None if the encoder works, else "exited" or "silent".
 
@@ -1194,6 +1257,8 @@ class HyprlandBackend:
         while time.time() < end:
             if p.poll() is not None:
                 return "exited"
+            if self._stopping():
+                return None     # the daemon is stopping: no verdict needed
             r, _, _ = select.select([self.stream], [], [], 0.1)
             if r:      # bytes waiting (or EOF): alive a moment later = works
                 time.sleep(0.2)
@@ -1296,12 +1361,29 @@ class HyprlandBackend:
         """
         p, self.proc = self.proc, None
         if p and p.poll() is None:
+            # The daemon stopped reading the stream before calling this.
+            # On SIGTERM the encoder writes out the frames it still holds,
+            # and with nobody reading, a full pipe would block it until
+            # SIGKILL, possibly with a screencopy frame still pending.
+            # Draining lets it finish; the bytes are of no use any more.
+            drain = threading.Thread(target=_discard, args=(self.stream,),
+                                     daemon=True)
+            started = time.monotonic()
             p.terminate()
+            drain.start()
             try:
-                p.wait(timeout=3)
+                p.wait(timeout=ENCODER_STOP_GRACE)
             except subprocess.TimeoutExpired:
                 p.kill()
-                p.wait()
+                try:
+                    p.wait(timeout=ENCODER_KILL_WAIT)
+                except subprocess.TimeoutExpired:
+                    log(f"warning: the encoder (pid {p.pid}) did not exit "
+                        "after SIGKILL")
+                else:
+                    log(f"the encoder ignored SIGTERM; killed it after "
+                        f"{time.monotonic() - started:.1f} s")
+            drain.join(timeout=0.5)
         if p and p.stdout:
             p.stdout.close()            # don't leak a pipe per restart
         if self.stream and self.stream is not getattr(p, "stdout", None):

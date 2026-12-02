@@ -55,6 +55,12 @@ Optional:
                             it when its capture stalls in a way only a new
                             pipeline fixes (GNOME after a display change).
 
+Set by tandemd on every backend after creating it:
+    stop_requested       -> callable, True once the daemon is stopping. A
+                            backend whose start_capture() can take seconds
+                            (trying encoders in turn) checks it and gives up
+                            early, so shutdown never waits for it.
+
 Module-level hooks every backend module defines. The TUI and the installer
 call them (through module(name)) without a backend instance, often while no
 daemon runs, so each must be cheap, side-effect free unless stated, and never

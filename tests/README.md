@@ -21,7 +21,7 @@ tests do run real programs, all harmless:
 * the real libxkbcommon, through `ctypes`, for the keyboard layout lookups
   (skipped where it isn't installed).
 
-There are 388 tests.
+There are 399 tests.
 
 Run them from the repository root with the system Python (the one Tandem
 itself runs on):
@@ -50,6 +50,8 @@ pairing key, certificate or config.
 | `test_backends_registry.py` | `backends/__init__.py`: the registry, `detect()`, `create()`, `describe()`, the module hooks and class attributes every backend must have, tandemd's `--backend` choices |
 | `test_gstreamer.py` | `backends/gstreamer.py`: encoder chains, pipeline descriptions, encoder choice, the shared `missing_pipeline_tools` / `choose_encoder` / `start_encoder` every PipeWire backend uses, `spawn_pipeline` / `stop_pipeline`, and that `gnome.py` still re-exports the moved names |
 | `test_encoder_fallback.py` | issue #6: reading enum values and integer ranges from gst-inspect, settings checked before gst-launch sees them, the VA rate control choice (`cbr`, `vbr`, or unusable), the order encoders are tried in, `EncoderSelector` falling back and remembering, an encoder that only rejects the BT.709 colour caps being kept and retried without them, `ended_with_an_error` against real processes, and `about.VERSION` matching the Android `versionName` |
+| `test_hyprland_disconnect.py` | pressing `d` after a long session on Hyprland: an encoder flushing into a pipe nobody reads exits by itself instead of being SIGKILLed, one that ignores SIGTERM is killed and reaped, a leftover capture is gone before `kill_stale_capture` returns (a zombie counts as gone), an output still being captured is never removed, and a stop ends the encoder search. Uses a real stand-in process named `wf-recorder` |
+| `test_hyprland_encoders.py` | the Hyprland encoder order on NVIDIA: `auto` and NVENC chosen by name both start with the zero-copy xdph path, wf-recorder NVENC without the portal, a CPU encoder chosen by name stays first, other GPUs never get the NVIDIA path |
 | `test_colour.py` | issue #7, `colour.py`: the wf-recorder colour arguments for CPU, VA-API and NVENC encoders, an old `scale_vaapi` left alone rather than mislabelled, no ffmpeg binary, the GStreamer caps (VA memory caps included, and the unpinned chain as before 0.9.0), and Hyprland retrying an encoder without the colour settings before moving on to the next one |
 | `test_keyboard.py` | typing: `KeyCodeTyper` (Shift added around capitals, Ctrl shortcuts, unknown keysyms skipped, stray releases, letters released before Ctrl), `Keymap` against the real libxkbcommon (US layout, AltGr and Unicode keysyms, an unknown layout), `KeyRouter` releasing held keys on disconnect, `PhoneInput` with `KEYS` frames and the `keys` field of `INPT`, the Plasma `kxkbrc` and Hyprland `kb_*` layout readers, and `KwinKeyboard` sending keysyms on new KWin, key codes on older KWin, and no keyboard on the oldest |
 | `test_pointer.py` | pointer mode: `PointerRouter` (a move before every press, a drag let go on disconnect, unknown buttons, stray releases), `PhoneInput` with `PNTR` frames and the `pointer` field of `INPT`, malformed frames ignored, Hyprland's `layout_geometry`, the uinput pointer turning a fraction of the phone's monitor into a layout position, and `KwinPointer`'s helper commands (and no pointer on old KWin) |

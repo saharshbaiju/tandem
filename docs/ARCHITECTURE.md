@@ -272,8 +272,14 @@ EXT-1 looks exactly like a plugged-in monitor. Details that matter:
   0. Close the xdph screencast session if one is still open. A killed daemon
      can leave one behind.
   1. Stop, and wait for, every wf-recorder still capturing EXT
-     (`kill_stale_capture`: SIGTERM, then SIGKILL after 2 s). A screencopy frame
-     still pending on a destroyed output can hang Hyprland.
+     (`kill_stale_capture`: SIGTERM, then SIGKILL after 2 s, then up to 2 s
+     more until the kernel has taken the process away). A screencopy frame
+     still pending on a destroyed output can hang Hyprland, and a killed
+     process keeps its Wayland connection until its GPU context is torn
+     down. A zombie counts as gone (`process_gone` reads the state in
+     `/proc/<pid>/stat`). If a capture is still alive after all that, the
+     output is **not** removed: an empty extra monitor is better than a frozen
+     desktop. The log says how to remove it.
   2. If EXT has focus, focus the main monitor. Removing the focused monitor is a
      crash path. Focus is left alone otherwise.
   3. Move EXT's workspaces to the main monitor, so no window disappears. Named
@@ -282,6 +288,19 @@ EXT-1 looks exactly like a plugged-in monitor. Details that matter:
      Hyprland moves those itself.
   4. Run `hyprctl output remove`. The workspace rule is dropped even if the
      output was already gone.
+- **Stopping the encoder** (`stop_capture`, in the daemon) keeps reading its
+  output while it exits. The daemon has already stopped parsing the stream at
+  that point, and on SIGTERM wf-recorder writes out the frames it still holds.
+  At tens of Mbit/s a pipe nobody reads fills within milliseconds, so the
+  encoder used to block on it for the whole grace period and was then
+  SIGKILLed, possibly with a screencopy frame pending. The longer and busier
+  the session, the bigger that backlog. Now the bytes are thrown away, the
+  encoder exits by itself, and a SIGKILL, when one is still needed, is logged.
+- **A stop during a capture restart** (fit to device, an encoder that exited)
+  is noticed between encoder attempts and during each attempt's start-up
+  check (`stop_requested`, set by tandemd). Before, trying the encoders could
+  take longer than the TUI's 8 s grace, so the TUI SIGKILLed the daemon
+  before it had stopped capture.
 - wf-recorder and the GStreamer pipeline are started with `PR_SET_PDEATHSIG`,
   so they exit with the daemon even if it is killed with SIGKILL. Without that,
   an orphaned wf-recorder could keep capturing a monitor that is being removed.
@@ -1376,6 +1395,7 @@ next to each rule explain the details.
 | Hyprland capture dies at once (`Unsupported format: bgra`) | Encoder on a different GPU from the compositor, such as Hyprland on NVIDIA with VA-API on the iGPU and the NVDEC driver | The encoder follows the compositor's GPU: NVENC on NVIDIA, and VA-API with the right `LIBVA_DRIVER_NAME` elsewhere |
 | Hyprland *"invalid scale"* or *"EXT-1 overlaps"* popups | The requested scale gave fractional logical pixels, and the position was computed from it. A restart could also overlap the old daemon's teardown | The nearest valid scale is used. A new daemon waits for the old one to exit |
 | Main screen drops frames while streaming on Hyprland | With Hyprland on NVIDIA, wf-recorder's CPU copies ran on the compositor's render thread (87 % busy, against 13 % with capture paused) | Zero-copy capture through xdph and GStreamer NVENC (section 3). wf-recorder is only a fallback |
+| Pressing `d` after a long session took very long or froze Hyprland again | On SIGTERM wf-recorder flushes its backlog into a pipe the daemon no longer read, so it blocked until SIGKILL; `kill_stale_capture` then removed the output without waiting for the killed process; a stop during a capture restart could outlast the TUI's grace. With NVENC chosen by name, capture also went through `wl_shm` copies that kept Hyprland's render thread near 93 % | The encoder's output is drained while it exits; killed captures are waited for (zombies count as gone) and the output is kept if one survives; encoder start-up checks `stop_requested`; NVENC by name prefers the zero-copy xdph path |
 | Pressing `d` sometimes froze the system | The daemon could be SIGKILLed before it stopped wf-recorder. The capture kept running on EXT-1 while the output was removed under it, sometimes while it still had focus | A non-blocking signal handler, an 8 s grace period, `PR_SET_PDEATHSIG`, and an ordered `remove_output` (stop capture, focus primary, move workspaces, remove) |
 | Live view uses about 5 % CPU while idle | The QR code was re-encoded in pure Python every 150 ms | The QR is re-encoded only when its URI changes |
 | Resolution, scale or side ignored on Hyprland 0.55 and later | `hyprctl keyword` and `dispatch` do not work with the Lua parser | The `hyprctl eval` Lua API, chosen by a runtime dialect check, with every reply checked |

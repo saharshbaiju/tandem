@@ -61,7 +61,12 @@ sudo pacman -S --needed libva-utils android-tools   # optional: VA-API probe, ph
   makes the main screen stutter. On other GPUs, it uses VA-API on that GPU's render
   node, with the matching `LIBVA_DRIVER_NAME`. To force a choice, use
   `--encoder h264_nvenc`, `--encoder h264_vaapi`, `--encoder libx264` or
-  `--encoder libopenh264`. If the hardware encoder fails to start, meaning it
+  `--encoder libopenh264`. Choosing `h264_nvenc` (NVENC in the TUI's
+  settings) still takes the zero-copy path first and uses wf-recorder only
+  when the portal is missing. Before this, NVENC chosen by name always went
+  through wf-recorder, and Hyprland copied every frame on its render thread:
+  measured at 2772×1280, 120 Hz, its CPU use climbed from 61 % to 93 % within
+  5 minutes, and the stream fell from 47 to 29 Mbit/s. If the hardware encoder fails to start, meaning it
   exits or produces nothing for 4 s, the daemon falls back to x264 on the CPU,
   then OpenH264 (only those `ffmpeg -encoders` lists). On Intel with
   `intel-media-driver`, the older `i965` driver (`libva-intel-driver`) is tried
@@ -501,6 +506,8 @@ phone's vendor. The pairing QR code then includes that address.
 | GNOME: the phone's picture froze after I changed display settings | GNOME 50 stops sending frames to a virtual monitor after a display change, so the daemon restarts its capture (the log says `display settings changed; restarting capture …`). If the picture stays frozen and that line is missing, attach `~/.local/state/tandem/tandemd.log` to a bug report |
 | KDE: after Tandem stopped, my monitors went back to an older arrangement | KWin restores the layout it saved before Tandem started; Tandem now puts your latest one back (the log says `put your monitor layout back`). A `could not put your monitor layout back (…)` line says what kscreen-doctor refused |
 | GNOME: touch, typing or pointer mode do nothing (Fedora 43 and other distributions with PyGObject older than 3.56) | Versions before this fix dropped every input event there. Update Tandem |
+| Hyprland: the desktop gets slower over a long session | On NVIDIA, capture is going through wf-recorder, which costs Hyprland a copy of every frame. The daemon's `encoder:` line should say `via xdph + GStreamer (zero-copy)`. If it says `zero-copy NVIDIA capture unavailable (…)`, install what that line names |
+| Hyprland: pressing `d` leaves an empty extra monitor and the log says `not removing … while it is still being captured` | A capture process could not be stopped within 4 s, so Tandem kept the monitor rather than risk freezing Hyprland. Remove it with `hyprctl output remove EXT-1` once `pgrep wf-recorder` shows nothing |
 | Hyprland: resolution or scale ignored | Hyprland 0.55 and later need `hyprctl eval`. The daemon uses it automatically. Check that `hyprctl eval 'return 1'` prints `ok` |
 | Hyprland: `Unsupported format: bgra` or `Cannot create hw frames context` | The encoder is on a different GPU from Hyprland. With `--encoder auto`, Tandem follows the compositor, so check the daemon's `encoder:` log line |
 | Hyprland: *"invalid scale"* or *"EXT-1 overlaps"* popup | Tandem snaps the scale to a value Hyprland accepts. If you still see the popup, two daemons are running. The new one waits for the old one to exit |

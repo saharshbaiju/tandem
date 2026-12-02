@@ -1487,6 +1487,8 @@ def main():
         sys.exit(1)
 
     backend = backends.create(args.backend, args)
+    # Lets a backend cut a slow encoder start short when a stop comes in.
+    backend.stop_requested = stop_evt.is_set
     missing = backend.missing()
     if missing:
         log(f"error: {backend.name} backend is missing: {', '.join(missing)}")
