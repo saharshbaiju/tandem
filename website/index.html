@@ -740,7 +740,7 @@ main, footer { position: relative; z-index: 1; }
   100%    { background: rgb(245 184 0 / 0);   box-shadow: 0 0 0 3px rgb(245 184 0 / 0); }
 }
 
-/* Buy me a chai: the UPI QR dialog (computers only) ----------------------------- */
+/* Buy me a chai: GitHub Sponsors and Buy me a coffee by card, then UPI ----------- */
 .chai { margin: auto; width: min(360px, calc(100vw - 32px)); padding: 32px; border: 1px solid var(--white); background: var(--black); color: var(--white); }
 .chai::backdrop { background: rgb(0 0 0 / .7); }
 .chai h2 { font-size: 30px; font-weight: 600; letter-spacing: -.03em; }
@@ -752,8 +752,14 @@ main, footer { position: relative; z-index: 1; }
 .chai-id .copy:hover { background: var(--black); color: var(--white); }
 .chai .btn { margin-top: 20px; width: 100%; justify-content: center; }
 .chai [hidden] { display: none; }
-.chai .chai-abroad { margin-top: 18px; }
-.chai .chai-abroad a { color: var(--white); }
+/* Card first (GitHub Sponsors, Buy me a coffee), UPI under it. The dialog
+ * scrolls rather than clip on short screens. */
+.chai { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.chai-ways { display: grid; gap: 10px; margin-top: 16px; }
+.chai .chai-ways .btn { margin-top: 0; }
+.chai-or { margin-top: 28px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.chai img { width: min(100%, 220px); margin-inline: auto; }
+
 
 /* Footer --------------------------------------------------------------------- */
 footer { background: var(--black); }
@@ -1104,13 +1110,12 @@ footer { background: var(--black); }
   <div class="wrap oss-grid">
     <div data-rv="ask">
       <h2 class="h2" id="ossTitle" data-rv="head">Built in the open.</h2>
-      <p class="lede"><span class="why-star" id="why-star">Every line of Tandem is on GitHub. <b>A <em class="claim star-mark">star</em> helps more than you'd think:</b> it pushes Tandem in front of a much wider audience, and the community grows with it.</span> Share it with anyone who has a spare phone, or send a fix. <b>Found a bug?</b> Please <a href="https://github.com/saharshbaiju/tandem/issues/new">open an issue on GitHub</a> with your distro, desktop and phone, so it gets fixed for everyone. If it saved you buying a monitor, buy me a chai, or a coffee if you're outside India.</p>
+      <p class="lede"><span class="why-star" id="why-star">Every line of Tandem is on GitHub. <b>A <em class="claim star-mark">star</em> helps more than you'd think:</b> it pushes Tandem in front of a much wider audience, and the community grows with it.</span> Share it with anyone who has a spare phone, or send a fix. <b>Found a bug?</b> Please <a href="https://github.com/saharshbaiju/tandem/issues/new">open an issue on GitHub</a> with your distro, desktop and phone, so it gets fixed for everyone. If it saved you buying a monitor, buy me a chai.</p>
       <div class="ctas">
         <a class="btn solid btn-star" href="https://github.com/saharshbaiju/tandem" aria-label="Star Tandem on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.3l-4.5 2.4.9-5L.8 6.2l5-.7z" fill="currentColor"/></svg>Star<span class="count" data-stars hidden></span></a>
         <button class="btn" type="button" data-share>Share Tandem</button>
         <a class="btn" href="https://github.com/saharshbaiju/tandem/issues/new">Report a bug</a>
         <a class="btn" href="#chai" data-chai><svg class="chai-glass" viewBox="0 0 16 16" aria-hidden="true"><path class="steam" d="M6.4 3.6c-.9-.8.9-1.5 0-2.4M9.6 3.6c-.9-.8.9-1.5 0-2.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M2.9 5.2h10.2l-1.2 9.1a1 1 0 0 1-1 .9H5.1a1 1 0 0 1-1-.9z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M3.8 8.6h8.4l-.8 5.6H4.6z" fill="currentColor"/></svg>Buy me a chai</a>
-        <a class="btn" href="https://www.buymeacoffee.com/saharshbaiw" rel="noopener"><svg class="chai-glass" viewBox="0 0 16 16" aria-hidden="true"><path class="steam" d="M5.2 3.6c-.9-.8.9-1.5 0-2.4M8.4 3.6c-.9-.8.9-1.5 0-2.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M1.8 5.6h10v5.2a3.4 3.4 0 0 1-3.4 3.4H5.2a3.4 3.4 0 0 1-3.4-3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M11.8 7.1h.9a1.7 1.7 0 0 1 0 3.4h-1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.6 9.2h8.4v1.6a2.6 2.6 0 0 1-2.6 2.6H5.2a2.6 2.6 0 0 1-2.6-2.6z" fill="currentColor"/></svg>Buy me a coffee</a>
       </div>
     </div>
     <div class="maker" data-rv="row">
@@ -1138,23 +1143,28 @@ footer { background: var(--black); }
       <li><a href="https://github.com/saharshbaiju/tandem/blob/main/docs/SECURITY.md">Security</a></li>
       <li><a href="https://github.com/saharshbaiju/tandem/blob/main/LICENSE">GPL-3.0</a></li>
       <li><a href="#chai" data-chai>Buy me a chai</a></li>
-      <li><a href="https://www.buymeacoffee.com/saharshbaiw" rel="noopener">Buy me a coffee</a></li>
     </ul>
   </div>
 </footer>
 
-<!-- Buy me a chai: the UPI QR and ID, on computers and phones alike. Phones
+<!-- Buy me a chai: card payments first (GitHub Sponsors, Buy me a coffee),
+     then the UPI QR and ID, on computers and phones alike. Phones
      don't get a upi:// link: UPI apps block person-to-person payments that a
      web page starts, and report it as "exceeded the bank limit" even for ₹1.
      Scanning the QR or paying the copied ID is started in the app, so it works. -->
 <dialog class="chai" id="chai" aria-labelledby="chaiTitle">
   <h2 id="chaiTitle">Buy me a chai</h2>
+  <p>Pay by card.</p>
+  <div class="chai-ways">
+    <a class="btn solid" href="https://github.com/sponsors/saharshbaiju" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.2S1.3 10.3 1.3 5.6A3.4 3.4 0 0 1 8 4.1a3.4 3.4 0 0 1 6.7 1.5c0 4.7-6.7 8.6-6.7 8.6z" fill="currentColor"/></svg>GitHub Sponsors</a>
+    <a class="btn" href="https://www.buymeacoffee.com/saharshbaiw" rel="noopener"><svg class="chai-glass" viewBox="0 0 16 16" aria-hidden="true"><path class="steam" d="M5.2 3.6c-.9-.8.9-1.5 0-2.4M8.4 3.6c-.9-.8.9-1.5 0-2.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M1.8 5.6h10v5.2a3.4 3.4 0 0 1-3.4 3.4H5.2a3.4 3.4 0 0 1-3.4-3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M11.8 7.1h.9a1.7 1.7 0 0 1 0 3.4h-1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.6 9.2h8.4v1.6a2.6 2.6 0 0 1-2.6 2.6H5.2a2.6 2.6 0 0 1-2.6-2.6z" fill="currentColor"/></svg>Buy me a coffee</a>
+  </div>
+  <h3 class="chai-or">Or pay by UPI</h3>
   <p data-chai-desk>Scan with any UPI app: Google Pay, PhonePe, Paytm or BHIM.</p>
   <p data-chai-phone hidden>Copy the UPI ID and pay it from Google Pay, PhonePe, Paytm or BHIM. Or save the QR and scan it from your gallery in the app.</p>
   <img src="assets/upi-qr.svg" alt="UPI QR code for 7012879159-2@ibl" width="240" height="240">
   <div class="chai-id"><code>7012879159-2@ibl</code><button class="copy" type="button" data-copy="7012879159-2@ibl">Copy</button></div>
   <a class="btn" href="assets/upi-qr.png" download="tandem-upi-qr.png" data-chai-phone hidden>Save QR</a>
-  <p class="chai-abroad">Outside India? <a href="https://www.buymeacoffee.com/saharshbaiw" rel="noopener">Buy me a coffee</a> instead.</p>
   <button class="btn" type="button" data-close>Close</button>
 </dialog>
 
@@ -2456,7 +2466,8 @@ const Footer = (() => {
 })();
 
 /*
- * Buy me a chai. Every device gets the dialog. Computers show the QR to scan.
+ * Buy me a chai. Every device gets the dialog: card links first, then UPI.
+ * Computers show the QR to scan.
  * Phones show the UPI ID to copy and a QR to save, because UPI apps refuse
  * person-to-person payments started from a upi:// link on a web page.
  */
