@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- README cover. Render at 1200x470, device scale 2:
+     google-chrome --headless=new --force-device-scale-factor=2 --window-size=1200,470
+       --virtual-time-budget=6000 --screenshot=cover-dark.png "cover.html#dark"   (or #light) -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist:wght@300..700&family=Geist+Mono:wght@400..700&display=block" rel="stylesheet">
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  :root { --bg: #000; --fg: #f7f8fc; --text: #c9cbd3; --dim: #8b8e98; --faint: #4a4c53; --dot: rgb(255 255 255 / .16); --rule: rgb(255 255 255 / .16); }
+  html.light { --bg: #fff; --fg: #0b0b0d; --text: #3b3d44; --dim: #6b6e78; --faint: #b4b6bd; --dot: rgb(0 0 0 / .18); --rule: rgb(0 0 0 / .14); }
+  body {
+    width: 1200px; height: 470px; overflow: hidden;
+    background: radial-gradient(circle, var(--dot) 1.1px, transparent 1.5px) 0 0 / 24px 24px, var(--bg);
+    color: var(--fg); font-family: Geist, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  h1 { font: 800 196px/0.86 Archivo; font-variation-settings: "wdth" 125; letter-spacing: -0.045em; margin-left: -0.05em; }
+  .tag { margin-top: 28px; font-size: 32px; font-weight: 400; color: var(--text); letter-spacing: -0.012em; }
+  .stats { margin-top: 18px; font: 400 23px "Geist Mono", monospace; color: var(--dim); }
+  .stats b { color: var(--fg); font-weight: 700; }
+  .stats i { font-style: normal; color: var(--faint); margin: 0 14px; }
+  hr { width: 1100px; border: 0; border-top: 1px solid var(--rule); margin: 28px 0 20px; }
+  .love { display: flex; align-items: baseline; gap: 26px; }
+  .love small { font: 400 15px "Geist Mono", monospace; letter-spacing: .32em; color: var(--dim); text-transform: uppercase; }
+  .love span { font-size: 27px; font-weight: 400; color: var(--text); }
+  .love em { font-style: normal; font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; font-size: 24px; margin-left: 4px; }
+</style></head>
+<body>
+  <h1>Tandem</h1>
+  <p class="tag">Your Android phone or tablet as a real second monitor for Linux</p>
+  <p class="stats"><b>2,600+</b> downloads<i>/</i><b>249</b> GitHub stars<i>/</i>in about a month</p>
+  <hr>
+  <div class="love"><span>FOSS <em>❤️</em></span></div>
+<script>if (location.hash === "#light") document.documentElement.classList.add("light");</script>
+</body></html>

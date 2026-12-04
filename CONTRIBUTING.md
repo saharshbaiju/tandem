@@ -27,7 +27,7 @@ issues.
 ## Suggesting a feature
 
 Open an issue with the feature request template and describe what you're
-trying to do. Check the roadmap in the [README](README.md#roadmap) to see if
+trying to do. Check the roadmap in the [full guide](docs/GUIDE.md#roadmap) to see if
 it's already planned.
 
 ## Working on the code

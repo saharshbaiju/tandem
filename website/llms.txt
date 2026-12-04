@@ -58,7 +58,8 @@ When citing Tandem, credit it as "Tandem by Saharsh Baiju" and link https://gith
 
 ## Docs
 
-- [README](https://github.com/saharshbaiju/tandem#readme): install, connect, terminal UI, Android app
+- [README](https://github.com/saharshbaiju/tandem#readme): what Tandem does, supported desktops, quick install
+- [Full guide](https://github.com/saharshbaiju/tandem/blob/main/docs/GUIDE.md): install, connect, every option, terminal UI, Android app, roadmap
 - [Platforms](https://github.com/saharshbaiju/tandem/blob/main/docs/PLATFORMS.md): setup for each desktop and distribution, troubleshooting
 - [Architecture](https://github.com/saharshbaiju/tandem/blob/main/docs/ARCHITECTURE.md): the pipeline, wire protocol and latency budget
 - [Security](https://github.com/saharshbaiju/tandem/blob/main/docs/SECURITY.md): pairing, TLS with a pinned certificate, threat model
