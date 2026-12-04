@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/media/cover-light.png">
-  <img src="docs/media/cover-dark.png" alt="Tandem: your Android phone or tablet as a real second monitor for Linux. 2,600+ downloads and 249 GitHub stars in about a month. FOSS, with love." width="100%">
+  <img src="docs/media/cover-dark.png" alt="Tandem: your Android phone or tablet as a real second monitor for Linux. 2,500+ downloads and 249 GitHub stars in about a month. FOSS, with love." width="100%">
 </picture>
 
 [Website](https://saharshbaiju.github.io/tandem/) · [Download the app](https://github.com/saharshbaiju/tandem/releases/latest) · [Full guide](docs/GUIDE.md) · [Report a bug](https://github.com/saharshbaiju/tandem/issues/new)

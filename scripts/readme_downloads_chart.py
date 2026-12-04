@@ -3,7 +3,8 @@
 
 GitHub keeps only the current total for each release asset, not a history,
 so the chart shows downloads per version (0.3, 0.4, ...): every release of a
-minor version, betas included, added together. It writes a dark and a light
+minor version, betas included, added together. Checksum files are left out:
+fetching them isn't a download. It writes a dark and a light
 SVG for the README's <picture> element.
 
     python3 scripts/readme_downloads_chart.py            # anonymous API call
@@ -50,6 +51,11 @@ def fetch_releases() -> list[dict]:
         page += 1
 
 
+def is_download(asset_name: str) -> bool:
+    """True for the app and the Linux package; checksum files aren't downloads."""
+    return not re.search(r"SHA\d*SUMS|\.sha\d+$|\.sig$|\.asc$", asset_name, re.IGNORECASE)
+
+
 def downloads_by_version(releases: list[dict]) -> list[tuple[str, int]]:
     """[("0.3", n), ("0.4", n), ...] in version order."""
     totals: dict[tuple[int, int], int] = {}
@@ -58,7 +64,8 @@ def downloads_by_version(releases: list[dict]) -> list[tuple[str, int]]:
         if not match:
             continue
         version = (int(match[1]), int(match[2]))
-        totals[version] = totals.get(version, 0) + sum(a["download_count"] for a in release["assets"])
+        totals[version] = totals.get(version, 0) + sum(
+            a["download_count"] for a in release["assets"] if is_download(a["name"]))
     return [(f"{major}.{minor}", totals[(major, minor)]) for major, minor in sorted(totals)]
 
 
