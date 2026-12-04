@@ -11,6 +11,8 @@ Native, low-latency, GPU-accelerated, with touch and typing. Drag a window onto 
 
 **[Website](https://saharshbaiju.github.io/tandem/)** · **[Download the app](https://github.com/saharshbaiju/tandem/releases/latest)** · **[Documentation](#documentation)** · **[Architecture](docs/ARCHITECTURE.md)**
 
+<a href="https://www.buymeacoffee.com/saharshbaiw"><img src="https://img.buymeacoffee.com/button-api/?text=Buy me a coffee&emoji=&slug=saharshbaiw&button_colour=FFDD00&font_colour=000000&font_family=Comic&outline_colour=000000&coffee_colour=ffffff" alt="Buy me a coffee" height="44"></a>
+
 </div>
 
 ---
