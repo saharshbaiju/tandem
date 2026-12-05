@@ -10,10 +10,11 @@
 </div>
 
 Tandem turns the Android phone or tablet you already own into a second
-monitor for your Linux desktop. It runs natively on both ends, with no browser
-tab streaming your screen, so a window you drag across keeps up with your hand:
-about 25 to 45 ms over USB. Scan a QR code, and your desktop has one more
-screen. It's what spacedesk is on Windows, built for Linux and Wayland.
+monitor for your Linux desktop. It runs natively on both ends, GPU accelerated
+and encrypted, with no browser tab streaming your screen, so a window you drag
+across keeps up with your hand: about 25 to 45 ms over USB. Scan a QR code,
+and your desktop has one more screen. It's what spacedesk is on Windows,
+built for Linux and Wayland.
 
 Featured in FOSS United's student newsletter,
 [FOSS Clubs Digest, November 2026](https://listmonk.fossunited.org/archive/2026-11-student-newsletter-2714).
@@ -31,6 +32,9 @@ The target is about 25 to 45 ms over USB and 30 to 60 ms over Wi-Fi.
 
 - A real monitor, made by your compositor. Windows move onto it like any other
   display, and *Fit to device* gives it the phone's exact resolution.
+- GPU accelerated: your graphics card encodes the monitor (NVENC on NVIDIA,
+  VA-API on AMD and Intel) and the phone's hardware decoder shows it, so
+  neither CPU does the heavy lifting.
 - Touch: tap, scroll and pinch on the phone. Your mouse pointer stays put.
 - Typing from the phone's keyboard, with Esc, Tab, Ctrl, Alt, Super and the
   arrow keys on a key bar.
@@ -39,8 +43,9 @@ The target is about 25 to 45 ms over USB and 30 to 60 ms over Wi-Fi.
 - Portrait: turn the phone upright and the monitor can turn with it.
 - USB cable, USB tethering or Wi-Fi, and it reconnects by itself if the link
   drops.
-- Private: only a phone that scanned your QR code can connect, everything is
-  encrypted with TLS, and there's no account or server in between
+- Encrypted: everything between the computer and the phone goes over TLS,
+  only a phone that scanned your QR code can connect, and there's no account
+  or server in between
   ([SECURITY.md](docs/SECURITY.md)).
 - Your other monitors keep their modes, scales and arrangement, and the phone's
   monitor goes away when you disconnect.
@@ -75,6 +80,23 @@ For the lowest latency, turn on USB debugging and plug the phone in, and
 Tandem sets up the rest. Setup for each desktop, every option and
 troubleshooting are in the [full guide](docs/GUIDE.md). How the pipeline works
 is in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Future scope
+
+1. Push to Play Store and F-Droid
+2. Linux packages: AUR, .deb, AppImage/Flatpak
+3. README with a demo GIF and latency, fps and CPU numbers
+4. Software encoding fallback for broken AMD drivers (detect corrupted frames)
+5. Auto-reconnect after Wi-Fi drop, lock or sleep
+6. X11 support (covers Linux Mint/Cinnamon)
+7. Test and polish on Mint
+8. wlroots support (Sway, river, labwc, Wayfire)
+9. Mode that streams an existing output (niri, COSMIC)
+10. Pressure-sensitive stylus support
+11. Audio forwarding
+12. Mirror mode
+13. iOS client
+14. Windows support
 
 ## Support Tandem
 
