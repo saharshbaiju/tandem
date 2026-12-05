@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Which store the build is for: "github" (the default: Tandem.apk on GitHub
+// Releases, exactly as before) or "play" (Google Play, built with
+// ./gradlew bundleRelease -Ptandem.store=play; see docs/PLAY_STORE.md).
+// Play builds leave out the GitHub update check: Play updates the app itself,
+// and Play's policy forbids pointing users to updates from anywhere else.
+val store = (project.findProperty("tandem.store") as String?) ?: "github"
+require(store == "github" || store == "play") {
+    "-Ptandem.store must be github or play, not $store"
+}
+
 android {
     namespace = "io.github.saharshbaiju.tandem"
     compileSdk = 36
@@ -13,6 +23,8 @@ android {
         targetSdk = 36
         versionCode = 18
         versionName = "0.9.2"
+        buildConfigField("String", "STORE", "\"$store\"")
+        buildConfigField("boolean", "UPDATE_CHECK", (store == "github").toString())
     }
 
     // Release signing. The keystore lives OUTSIDE the repo; point at it with
@@ -61,6 +73,19 @@ android {
     }
     buildFeatures {
         viewBinding = true
+        buildConfig = true
+    }
+
+    // A Play upload signed with the debug key is refused by Play anyway;
+    // stop early with the reason instead.
+    if (store == "play" && releaseKeystore == null) {
+        tasks.matching { it.name == "bundleRelease" || it.name == "assembleRelease" }
+            .configureEach {
+                doFirst {
+                    throw GradleException("Play builds need the release key: set " +
+                        "TANDEM_KEYSTORE and its passwords (docs/RELEASING.md)")
+                }
+            }
     }
 }
 

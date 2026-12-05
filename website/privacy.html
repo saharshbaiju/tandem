@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Tandem</title>
+<meta name="description" content="What the Tandem Android app and Linux daemon do with your data: nothing leaves your own phone and computer.">
+<link rel="canonical" href="https://saharshbaiju.github.io/tandem/privacy.html">
+<link rel="icon" href="favicon.png" type="image/png" sizes="64x64">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist:wght@300..800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #000; --ink: #f2f2f2; --dim: #9a9a9a; --rule: #222; --link: #fff;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #fff; --ink: #111; --dim: #5c5c5c; --rule: #e4e4e4; --link: #000; color-scheme: light; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 400 17px/1.65 Geist, system-ui, sans-serif;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 72px 24px 96px; }
+  a { color: var(--link); text-underline-offset: 3px; }
+  .back { color: var(--dim); text-decoration: none; font-size: 15px; }
+  .back:hover { color: var(--ink); }
+  h1 {
+    font-family: Archivo, sans-serif; font-stretch: 112%; font-weight: 800;
+    font-size: clamp(40px, 8vw, 64px); line-height: 1; letter-spacing: -0.02em;
+    margin: 40px 0 12px;
+  }
+  .updated { color: var(--dim); margin: 0 0 40px; }
+  .lead { font-size: 20px; line-height: 1.5; }
+  h2 {
+    font-family: Archivo, sans-serif; font-stretch: 105%; font-weight: 700;
+    font-size: 22px; margin: 48px 0 8px; padding-top: 24px; border-top: 1px solid var(--rule);
+  }
+  ul { padding-left: 1.2em; }
+  li { margin: 6px 0; }
+  code { font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Tandem</a>
+  <h1>Privacy policy</h1>
+  <p class="updated">Last updated 5 December 2026</p>
+
+  <p class="lead">Tandem turns your Android phone or tablet into a second monitor
+  for your own Linux computer. Everything it does happens between those two
+  devices. There is no Tandem account, no Tandem server, no analytics, no ads
+  and no tracking, and the developer never receives any of your data.</p>
+
+  <p>This policy covers the Tandem Android app (from Google Play and from
+  GitHub) and the Tandem program that runs on your computer.</p>
+
+  <h2>What stays on your phone</h2>
+  <p>When you pair the app with your computer, it keeps the computer's name,
+  network address and port, a pairing key, and the fingerprint of the
+  computer's certificate, so it can reconnect to the same computer later. It
+  also keeps your settings, such as touch or pointer mode. This stays in the
+  app's private storage on your phone. It is not included in Android backups,
+  and it is deleted when you uninstall the app.</p>
+
+  <h2>What travels between your phone and your computer</h2>
+  <ul>
+    <li><strong>The picture</strong> of the extra monitor, from your computer to your phone.</li>
+    <li><strong>Your touches, key presses and pointer moves</strong>, from your phone to your computer,
+      so they act on that monitor.</li>
+    <li><strong>The size of your phone's screen</strong>, so the monitor can match it.</li>
+  </ul>
+  <p>All of it goes directly between the two devices, over your USB cable or
+  your own network, encrypted with TLS. Only a phone that has scanned your
+  computer's pairing QR code (or typed its pairing code) can connect. None of
+  it is stored after the session, and none of it is sent to the developer or
+  anyone else. How the connection is secured is described in
+  <a href="https://github.com/saharshbaiju/tandem/blob/main/docs/SECURITY.md">SECURITY.md</a>.</p>
+
+  <h2>Scanning the QR code</h2>
+  <p>The app's <em>Scan</em> button uses Google's code scanner, which runs on your
+  phone as part of Google Play services. The app itself has no camera
+  permission and never sees the camera image: it only receives the text of the
+  QR code. Like other Google ML Kit features, the scanner may send Google
+  basic diagnostics about how it runs (for example the device model and
+  whether a scan worked), never the image or the code's content. That is
+  covered by <a href="https://policies.google.com/privacy">Google's privacy policy</a>
+  and <a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's
+  ML Kit data disclosure</a>.
+  You can pair without it by typing the pairing code, or by scanning the code
+  with your phone's own camera app.</p>
+
+  <h2>Update checks</h2>
+  <p>The app from Google Play is updated by Google Play and does not check for
+  updates itself. The app from GitHub, and the program on your computer, ask
+  GitHub once when they start whether a newer version exists: one anonymous
+  request to <code>api.github.com</code> that carries no identifiers or settings.
+  GitHub sees your IP address, as with any website, under
+  <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</p>
+
+  <h2>Permissions the app uses</h2>
+  <ul>
+    <li><strong>Internet and network state:</strong> to connect to your computer, and to know when the USB or Wi-Fi link changes.</li>
+    <li><strong>Wi-Fi state and wake lock:</strong> to keep Wi-Fi in low-latency mode and the screen on while you are using it as a monitor.</li>
+  </ul>
+  <p>The app does not ask for your location, contacts, camera, microphone,
+  storage or any other personal data.</p>
+
+  <h2>Children</h2>
+  <p>Tandem is a general-purpose tool and is not directed at children. It
+  collects no personal data from anyone.</p>
+
+  <h2>Changes and contact</h2>
+  <p>If this policy changes, the new version will be posted on this page with
+  a new date. Tandem is open source, so you can check what it does in the
+  <a href="https://github.com/saharshbaiju/tandem">source code</a>. Questions can be
+  asked by <a href="https://github.com/saharshbaiju/tandem/issues/new">opening an issue</a>
+  on GitHub.</p>
+</main>
+</body>
+</html>

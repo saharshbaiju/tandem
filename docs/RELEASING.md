@@ -120,6 +120,9 @@ beta still needs its own, higher `versionCode`.
 - An **AUR** package (`tandem-git`) for Arch.
 - **F-Droid** for the app. It needs a reproducible build without the Play services
   code scanner, or a flavour that leaves the scanner out.
-- **Google Play**, on the internal testing track, once the app is stable.
+- **Google Play**: the build, listing and Console answers are ready; see
+  [PLAY_STORE.md](PLAY_STORE.md). The Play build is the same code with the
+  GitHub update check left out (`./gradlew bundleRelease -Ptandem.store=play`);
+  the GitHub APK is built exactly as above.
 - A `.deb` or COPR repository, for users who want updates through their package
   manager.

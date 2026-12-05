@@ -1,0 +1,22 @@
+Tandem turns the Android phone or tablet you already own into a second monitor for your Linux computer. Your desktop gets a real extra screen: windows move onto it like they would onto any other monitor, and you can touch, type and point on it from the phone.
+
+It runs natively on both ends. Your computer's graphics card encodes the screen, and the app hands each frame straight to your phone's hardware video decoder, with no browser tab, VNC viewer or media player in between. Over a USB cable a window you drag across keeps up with your hand, at about 25 to 45 ms. Over Wi-Fi it's about 30 to 60 ms.
+
+<b>What you get</b>
+• A real monitor, made by your desktop. "Fit to device" gives it your phone's exact resolution, so the picture fills the screen.
+• Touch: tap, scroll and pinch. Your mouse pointer stays where it is.
+• Typing from the phone's keyboard, with Esc, Tab, Ctrl, Alt, Super and arrow keys on a key bar. A keyboard plugged into the phone works too.
+• Pointer mode, which turns the phone into a trackpad for apps that only drag with a mouse.
+• Portrait: turn the phone upright and the monitor can turn with it.
+• USB cable, USB tethering or Wi-Fi. If the link drops, it reconnects by itself.
+• Your other monitors keep their resolution, scale and layout, and the extra monitor goes away when you disconnect.
+
+<b>Private by design</b>
+Everything between the phone and the computer is encrypted with TLS, and only a phone that scanned your computer's pairing QR code can connect. There is no account, no cloud server, no ads and no analytics. Nothing ever goes to the developer.
+
+<b>What you need</b>
+• A Linux computer running Hyprland, GNOME 40 or newer, or KDE Plasma 6 on Wayland (Arch, Fedora, Ubuntu, Debian, openSUSE, CachyOS, KDE neon and others).
+• The free Tandem program on the computer. Install it with one command from github.com/saharshbaiju/tandem, run "tandem", and scan the QR code it shows.
+• Android 8 or newer on the phone or tablet.
+
+Tandem is free and open source under the GNU GPL version 3. The source code, setup guide for each desktop and troubleshooting are at github.com/saharshbaiju/tandem.

@@ -1,0 +1,4 @@
+First release on Google Play.
+• Use your phone or tablet as a second monitor for Linux (Hyprland, GNOME, KDE Plasma).
+• Touch, typing, pointer mode and portrait.
+• The "turn the monitor" prompt is no longer cut off on some phones.

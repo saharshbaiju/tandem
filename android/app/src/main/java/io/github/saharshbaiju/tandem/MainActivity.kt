@@ -1004,6 +1004,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
      * opens the release page; Later / No thanks hides it until a newer
      * version. No internet yet: the last answer is shown, and the check runs
      * as soon as a connection with internet comes up while the app is open.
+     *
+     * Only in the GitHub build (BuildConfig.UPDATE_CHECK): the Play build is
+     * updated by Play, and must not send users elsewhere for updates.
      */
     override fun onStart() {
         super.onStart()
@@ -1019,6 +1022,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
     private var internetWaiter: ConnectivityManager.NetworkCallback? = null
 
     private fun checkForUpdate() {
+        if (!BuildConfig.UPDATE_CHECK) return
         val online = hasInternet()
         if (!online) waitForInternet()
         if (!updateCheckRunning.compareAndSet(false, true)) return
