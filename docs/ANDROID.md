@@ -155,8 +155,19 @@ or when the computer's banner says the monitor does not follow the phone
 shows a toast instead: *To turn the monitor, switch on "Fit to device" in
 Tandem on the computer.*
 
-The prompt is laid out for the screen as it is when it appears
-(`layOutTurned`), so two things keep it from being cut off. After **Turn**,
+The prompt sits in a `TurnedFrameLayout`, which keeps the screen's own
+bounds: it lays its children out with width and height swapped for a phone
+held sideways, and turns them only while drawing (`dispatchDraw`) and when
+touches come in (`dispatchTouchEvent`), so the card stands upright for the
+way the phone is held and nothing is ever drawn outside the window. Up to
+0.9.2 the frame was instead laid out bigger than the screen (2772 px wide on
+a 1280 px wide portrait screen) and turned with `View.rotation`; whether that
+showed whole depended on how the phone's ROM clipped a turned view sticking
+out of its parent, and on a Xiaomi phone the prompt came out cut off going
+from portrait back to landscape.
+
+The prompt is laid out for the screen as it is when it appears, so two
+things keep it from being left over a screen that turned under it. After **Turn**,
 Android rotates the screen a moment later, and until it has, a phone held
 sideways still reads as turned against the old screen: no prompt is shown
 while the screen's shape doesn't match the orientation picked yet. And if the

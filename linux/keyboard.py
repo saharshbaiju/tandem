@@ -258,6 +258,11 @@ class KeyCodeTyper:
         self._press(code, True)
         self._down[keysym] = (code, added)
 
+    def forget(self):
+        """Drop every held key without releasing it: the device they were
+        pressed on is gone, and its compositor let go of them already."""
+        self._down.clear()
+
     def release_all(self):
         # Ordinary keys first, so a held Ctrl is lifted after its letter.
         for keysym in sorted(self._down, key=lambda k: k in MODIFIER_KEYSYMS):

@@ -677,6 +677,14 @@ class KwinPointer:
         for code in sorted(self._buttons):
             self.button(code, False)
 
+    def retarget(self, helper):
+        """Send through a new helper from now on: the output was created
+        anew at another size (KdeBackend.resize). Buttons still down went
+        with the old helper, and KWin let go of them itself."""
+        self._buttons.clear()
+        self._helper = helper
+        self.description = f"KWin fake input pointer on {helper.output_name}"
+
     def close(self):
         if self._closed:
             return
@@ -732,6 +740,16 @@ class KwinKeyboard:
             return
         for keysym in sorted(self._down):
             self.key(keysym, False)
+
+    def retarget(self, helper):
+        """Type through a new helper from now on: the output was created
+        anew at another size (KdeBackend.resize), which replaced the helper
+        this keyboard wrote to. Keys still down went with the old helper,
+        and KWin let go of them itself, so they are forgotten, not released."""
+        self._down.clear()
+        if self._typer:
+            self._typer.forget()
+        self._helper = helper
 
     def close(self):
         if self._closed:
@@ -833,6 +851,8 @@ class KdeBackend:
         # Picks the first encoder that works and falls back to the next.
         self.encoders = EncoderSelector(args, "KDE")
         self._touch = None          # KwinTouchscreen, once created
+        self._pointer = None        # KwinPointer, once created
+        self._keyboard = None       # KwinKeyboard, once created
         # apply_live (control thread) and teardown must not interleave two
         # kscreen-doctor runs or place an output being removed.
         self._layout_lock = threading.Lock()
@@ -1056,13 +1076,24 @@ class KdeBackend:
         A new output rather than new caps on the old one: KWin 6.8 resizes
         an output to its consumer's caps, but 6.7 keeps the size it was
         created with. KWin moves the windows that were on it to the other
-        monitors. The touch surface is pointed at the new helper; touch
-        stays off if KWin refuses fake input to it.
+        monitors.
+
+        Touch, the pointer and the keyboard all write to the helper, so each
+        is pointed at the new one; one the new helper can't drive (KWin
+        refused it fake input) stays on the old, stopped helper and does
+        nothing. Without this, typing and pointer mode stopped working after
+        the phone turned the monitor to portrait.
         """
         self._stop_helper()
         self.setup()
-        if self._touch and self.helper and self.helper.fake_input_version:
-            self._touch.retarget(self.helper)
+        helper = self.helper
+        version = helper.fake_input_version if helper else 0
+        if self._touch and version:
+            self._touch.retarget(helper)
+        if self._pointer and version >= 3:
+            self._pointer.retarget(helper)
+        if self._keyboard and version >= 4:
+            self._keyboard.retarget(helper)
 
     def create_pointer(self):
         helper = self.helper
@@ -1072,7 +1103,8 @@ class KdeBackend:
             raise RuntimeError("KWin's fake input can't move the pointer "
                                "(Plasma is too old)" if helper.fake_input_version
                                else "KWin refused pointer input")
-        return KwinPointer(helper)
+        self._pointer = KwinPointer(helper)
+        return self._pointer
 
     def create_keyboard(self):
         helper = self.helper
@@ -1082,7 +1114,8 @@ class KdeBackend:
             raise RuntimeError("KWin's fake input has no keyboard (Plasma "
                                "is too old)" if helper.fake_input_version
                                else "KWin refused keyboard input")
-        return KwinKeyboard(helper)
+        self._keyboard = KwinKeyboard(helper)
+        return self._keyboard
 
     # -- teardown ----------------------------------------------------------- #
 

@@ -322,6 +322,42 @@ class GnomeResizeTest(unittest.TestCase):
         backend._touch.retarget.assert_called_once_with("/rd/2", "/stream/2",
                                                         2400, 1080)
 
+    def test_keyboard_and_pointer_follow_the_new_session(self):
+        backend = gnome.GnomeBackend(daemon_args(touch=True))
+        backend._pointer, backend._keyboard = mock.Mock(), mock.Mock()
+
+        def setup():
+            backend.remote_desktop, backend.stream = "/rd/2", "/stream/2"
+        with mock.patch.object(backend, "_stop_session"), \
+             mock.patch.object(backend, "setup", side_effect=setup):
+            backend.resize(1080, 2400)
+        backend._pointer.retarget.assert_called_once_with("/rd/2", "/stream/2",
+                                                          1080, 2400)
+        backend._keyboard.retarget.assert_called_once_with("/rd/2")
+
+    def test_mutter_keyboard_switches_session(self):
+        bus = mock.Mock()
+        keyboard = gnome.MutterKeyboard(bus, "/rd/1")
+        self.addCleanup(keyboard._worker.stop)
+        keyboard.key(0x61, True)
+        keyboard.retarget("/rd/2")
+        keyboard.key(0x62, True)
+        self.assertTrue(keyboard._worker.drain(1.0))
+        sessions = [c.args[1] for c in bus.call.call_args_list]
+        self.assertEqual(sessions, ["/rd/1", "/rd/2"])
+        self.assertEqual(keyboard._down, {0x62})
+
+    def test_mutter_pointer_switches_session_and_size(self):
+        bus = mock.Mock()
+        pointer = gnome.MutterPointer(bus, "/rd/1", "/stream/1", 1920, 1080)
+        self.addCleanup(pointer._worker.stop)
+        pointer.retarget("/rd/2", "/stream/2", 1080, 2400)
+        pointer.move(1.0, 1.0)
+        self.assertTrue(pointer._worker.drain(1.0))
+        call = bus.call.call_args
+        self.assertEqual(call.args[1], "/rd/2")
+        self.assertEqual(call.args[4].unpack(), ("/stream/2", 1079.0, 2399.0))
+
     def test_mutter_touch_switches_session_and_size(self):
         surface = gnome.MutterTouchscreen(mock.Mock(), "/rd/1", "/stream/1",
                                           1920, 1080)
@@ -351,6 +387,56 @@ class KdeResizeTest(unittest.TestCase):
         # A new output follows at once: no layout restore in between.
         restore.assert_not_called()
         backend._touch.retarget.assert_called_once_with(new_helper)
+
+    def test_keyboard_and_pointer_follow_the_new_helper(self):
+        # Typing stopped working after a turn to portrait: the keyboard
+        # kept writing to the helper of the old output.
+        backend = kde.KdeBackend(daemon_args())
+        backend._pointer, backend._keyboard = mock.Mock(), mock.Mock()
+        new_helper = mock.Mock(fake_input_version=6)
+
+        def setup():
+            backend.helper = new_helper
+        with mock.patch.object(backend, "_stop_helper"), \
+             mock.patch.object(backend, "setup", side_effect=setup):
+            backend.resize(1080, 2400)
+        backend._pointer.retarget.assert_called_once_with(new_helper)
+        backend._keyboard.retarget.assert_called_once_with(new_helper)
+
+    def test_input_stays_put_when_the_new_helper_has_no_fake_input(self):
+        backend = kde.KdeBackend(daemon_args())
+        backend._touch, backend._pointer, backend._keyboard = \
+            mock.Mock(), mock.Mock(), mock.Mock()
+        new_helper = mock.Mock(fake_input_version=0)
+
+        def setup():
+            backend.helper = new_helper
+        with mock.patch.object(backend, "_stop_helper"), \
+             mock.patch.object(backend, "setup", side_effect=setup):
+            backend.resize(1080, 2400)
+        backend._touch.retarget.assert_not_called()
+        backend._pointer.retarget.assert_not_called()
+        backend._keyboard.retarget.assert_not_called()
+
+    def test_kwin_keyboard_types_through_the_new_helper(self):
+        old, new = mock.Mock(fake_input_version=6), mock.Mock()
+        keyboard = kde.KwinKeyboard(old)
+        keyboard.key(0x61, True)                    # held across the turn
+        keyboard.retarget(new)
+        keyboard.key(0x61, False)                   # old output's key: dropped
+        keyboard.key(0x62, True)
+        old.send.assert_called_once_with(f"keysym {0x61} 1")
+        new.send.assert_called_once_with(f"keysym {0x62} 1")
+
+    def test_kwin_pointer_goes_to_the_new_helper(self):
+        old, new = mock.Mock(output_name="Virtual-Tandem"), \
+            mock.Mock(output_name="Virtual-Tandem")
+        pointer = kde.KwinPointer(old)
+        pointer.button(272, True)
+        pointer.retarget(new)
+        pointer.button(272, False)                  # pressed on the old output
+        pointer.move(0.5, 0.5)
+        new.send.assert_called_once_with("pmove 0.500000 0.500000")
 
     def test_kwin_touch_goes_to_the_new_helper(self):
         old, new = mock.Mock(output_name="Virtual-Tandem"), \

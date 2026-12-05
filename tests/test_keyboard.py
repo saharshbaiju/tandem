@@ -91,6 +91,16 @@ class KeyCodeTyperTests(unittest.TestCase):
         self.assertEqual(self.presses, [(KEY_C, False),
                                         (keyboard.KEY_LEFTCTRL, False)])
 
+    def test_forget_drops_held_keys_without_releasing_them(self):
+        self.typer.key(XK_A, True)
+        self.presses.clear()
+        self.typer.forget()
+        self.typer.release_all()
+        self.typer.key(XK_A, False)
+        self.assertEqual(self.presses, [])
+        self.typer.key(XK_A, True)                  # Shift is added again
+        self.assertEqual(self.presses[0], (keyboard.KEY_LEFTSHIFT, True))
+
 
 @unittest.skipUnless(have_xkbcommon(), "libxkbcommon is not installed")
 class KeymapTests(unittest.TestCase):

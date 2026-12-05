@@ -767,7 +767,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
     private fun setUpRotation() {
         b.rotateBtn.setOnClickListener { closeSheet(); setPortrait(!portrait) }
         b.rotatePromptBtn.setOnClickListener { hideRotatePrompt(); setPortrait(!portrait) }
-        // The prompt is laid out for one screen size (layOutTurned). If the
+        // The prompt is laid out for one screen shape (showRotatePrompt). If the
         // screen turns while it is up, it would be left half off screen; the
         // question is answered by then anyway, so it just goes.
         b.root.addOnLayoutChangeListener { _, l, t, r, btm, oldL, oldT, oldR, oldB ->
@@ -830,9 +830,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
         rotateAsked = true
         b.rotatePromptText.setText(if (portrait) R.string.rotate_prompt_landscape
                                    else R.string.rotate_prompt_portrait)
-        layOutTurned(b.rotatePromptFrame, turn)
+        b.rotatePromptFrame.turn = turn
+        // The card's width runs along the screen's long side, as the phone
+        // is held now (turned sideways against the screen).
+        val across = maxOf(w, h)
         val lp = b.rotatePrompt.layoutParams
-        val width = minOf(dp(300f).toInt(), b.rotatePromptFrame.layoutParams.width - dp(32f).toInt())
+        val width = minOf(dp(300f).toInt(), across - dp(32f).toInt())
         if (lp.width != width) { lp.width = width; b.rotatePrompt.layoutParams = lp }
         b.rotatePromptFrame.visibility = View.VISIBLE
         ObjectAnimator.ofInt(b.rotatePromptTimer, "progress", 1000, 0).apply {
@@ -847,27 +850,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
     private fun hideRotatePrompt() {
         ui.removeCallbacks(dismissRotate)
         b.rotatePromptFrame.visibility = View.GONE
-    }
-
-    /**
-     * Make [frame] (a full-screen child of the root) the screen as the user
-     * sees it with the phone turned [turn] degrees: laid out with the
-     * screen's width and height swapped, centred, and turned back by [turn]
-     * about its centre, so it covers the screen exactly and what is inside
-     * stands upright.
-     */
-    private fun layOutTurned(frame: View, turn: Int) {
-        val screenW = b.root.width; val screenH = b.root.height
-        val sideways = turn == 90 || turn == 270
-        val w = if (sideways) screenH else screenW
-        val h = if (sideways) screenW else screenH
-        val lp = frame.layoutParams
-        if (lp.width != w || lp.height != h) { lp.width = w; lp.height = h; frame.layoutParams = lp }
-        frame.pivotX = w / 2f
-        frame.pivotY = h / 2f
-        frame.translationX = (screenW - w) / 2f
-        frame.translationY = (screenH - h) / 2f
-        frame.rotation = -turn.toFloat()
     }
 
     /** The display's rotation in degrees (0, 90, 180, 270). */

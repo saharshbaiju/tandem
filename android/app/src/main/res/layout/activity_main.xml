@@ -608,12 +608,12 @@
 
     <!-- ========================================================== rotation -->
     <!-- "Turn the monitor too?" after the phone is turned; goes away by
-         itself. rotatePromptFrame is sized and turned to match the way the
-         phone is held (MainActivity.showRotatePrompt), so the card inside
-         lays out upright in that frame, never as a turned-around view
-         drawn outside its own bounds. Touches outside the card pass
-         through to the picture. -->
-    <FrameLayout
+         itself. rotatePromptFrame keeps the screen's bounds and lays the
+         card out upright for the way the phone is held, turning it only
+         while drawing (TurnedFrameLayout), so nothing is ever drawn
+         outside the window. Touches outside the card pass through to the
+         picture. -->
+    <io.github.saharshbaiju.tandem.TurnedFrameLayout
         android:id="@+id/rotatePromptFrame"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -686,7 +686,7 @@
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
-    </FrameLayout>
+    </io.github.saharshbaiju.tandem.TurnedFrameLayout>
 
     <!-- ========================================================== keyboard -->
     <!-- What the phone's keyboard types into (invisible; it holds no text). -->

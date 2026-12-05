@@ -706,6 +706,19 @@ class MutterPointer:
         for code in sorted(self._buttons):
             self.button(code, False)
 
+    def retarget(self, rd_session, stream_path, width, height):
+        """Send to a new session and stream from now on: the monitor was
+        created anew at another size (GnomeBackend.resize). Buttons still
+        down went with the old session and are forgotten."""
+        self._buttons.clear()
+        self._wheel_rest = [0, 0]
+        self._width, self._height = width, height
+
+        def switch():               # on the worker, after calls already queued
+            self._pending_motion = None
+            self._session, self._stream = rd_session, stream_path
+        self._worker.run(switch)
+
     def close(self):
         self.release_all()
         self._worker.drain(1.0)
@@ -779,6 +792,16 @@ class MutterKeyboard:
         for keysym in sorted(self._down):
             self.key(keysym, False)
 
+    def retarget(self, rd_session):
+        """Type into a new session from now on: the monitor was created
+        anew at another size (GnomeBackend.resize), which ended the session
+        this keyboard used. Keys still down went with it and are forgotten."""
+        self._down.clear()
+
+        def switch():               # on the worker, after calls already queued
+            self._session = rd_session
+        self._worker.run(switch)
+
     def close(self):
         self.release_all()
         self._worker.drain(1.0)
@@ -817,6 +840,8 @@ class GnomeBackend:
         self.connector = None
         self._before = set()
         self._touch = None              # MutterTouchscreen, once created
+        self._pointer = None            # MutterPointer, once created
+        self._keyboard = None           # MutterKeyboard, once created
         # apply_live (control thread) and the placement watcher can run at
         # once; two ApplyMonitorsConfig calls on one serial would fail.
         self._place_lock = threading.Lock()
@@ -995,7 +1020,12 @@ class GnomeBackend:
         Mutter virtual monitor follows a renegotiated size differs between
         GNOME versions, and a new one gets the size it is asked for on every
         version. Mutter moves the windows that were on it to the other
-        monitors. The touch surface is pointed at the new session.
+        monitors.
+
+        Touch, the pointer and the keyboard all go through the remote-desktop
+        session, which ends with the old monitor, so each is pointed at the
+        new session. Without this, typing and pointer mode stopped working
+        after the phone turned the monitor to portrait.
         """
         self._stop_session()
         self.connector = None
@@ -1003,19 +1033,26 @@ class GnomeBackend:
         if self._touch:
             self._touch.retarget(self.remote_desktop, self.stream,
                                  width, height)
+        if self._pointer:
+            self._pointer.retarget(self.remote_desktop, self.stream,
+                                   width, height)
+        if self._keyboard:
+            self._keyboard.retarget(self.remote_desktop)
 
     def create_pointer(self):
         if not self.remote_desktop:
             raise RuntimeError(self.touch_problem
                                or "GNOME gave no remote-desktop session")
-        return MutterPointer(self.bus, self.remote_desktop, self.stream,
-                             self.a.width, self.a.height)
+        self._pointer = MutterPointer(self.bus, self.remote_desktop,
+                                      self.stream, self.a.width, self.a.height)
+        return self._pointer
 
     def create_keyboard(self):
         if not self.remote_desktop:
             raise RuntimeError(self.touch_problem
                                or "GNOME gave no remote-desktop session")
-        return MutterKeyboard(self.bus, self.remote_desktop)
+        self._keyboard = MutterKeyboard(self.bus, self.remote_desktop)
+        return self._keyboard
 
     def start_capture(self):
         """Start the encoder on our PipeWire node; returns its H.264 stream.

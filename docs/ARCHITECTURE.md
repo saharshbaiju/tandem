@@ -548,15 +548,19 @@ to portrait and reports the tall size with `"now": true`, and the monitor is
 resized as above. The banner (`ASX1`) carries `"fit": true|false` so the app
 only offers the turn when the monitor would follow; with *Fit to device* off,
 the app says to switch it on instead. The touchscreen, keyboard and pointer
-need no change: they work in fractions of the monitor, whatever its shape.
+work in fractions of the monitor, whatever its shape, so their numbers need no
+change. Where a resize makes a new monitor (GNOME, KDE), the session or helper
+they talk through is new too, and all three are pointed at it. Before 0.9.3
+only touch was, so on KDE and GNOME typing and pointer mode stopped working
+once the phone turned the monitor to portrait.
 
 Each backend's `resize(width, height)` does the actual work:
 
-| Backend | How it resizes | Windows on the monitor | Touch |
+| Backend | How it resizes | Windows on the monitor | Touch, keyboard, pointer |
 | --- | --- | --- | --- |
-| Hyprland | A new mode on the same headless output (`place_output`) | Stay | The touchscreen is mapped to the output, so it follows; it is re-mapped anyway |
-| GNOME | A new screen-cast session and virtual monitor at the new size | Mutter moves them to the other monitors | `MutterTouchscreen.retarget()` points it at the new session and size |
-| KDE | A new KWin helper and output at the new size | KWin moves them to the other monitors | `KwinTouchscreen.retarget()` points it at the new helper |
+| Hyprland | A new mode on the same headless output (`place_output`) | Stay | uinput devices, not tied to the output: the touchscreen is mapped to it, so it follows (re-mapped anyway); the pointer reads the layout as it goes; the keyboard types on the focused window |
+| GNOME | A new screen-cast session and virtual monitor at the new size | Mutter moves them to the other monitors | `retarget()` on `MutterTouchscreen`, `MutterPointer` (new session, stream and size) and `MutterKeyboard` (new session) |
+| KDE | A new KWin helper and output at the new size | KWin moves them to the other monitors | `retarget()` on `KwinTouchscreen`, `KwinPointer` and `KwinKeyboard` points each at the new helper; held keys and buttons are forgotten (KWin let go of them with the old helper). One the new helper can't drive (KWin refused it fake input) is left alone |
 
 GNOME and KDE create a new monitor instead of renegotiating the old one: KWin
 6.7 keeps the size an output was created with, and Mutter versions differ in
