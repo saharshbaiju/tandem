@@ -377,7 +377,9 @@ _GST_SOFTWARE_ENCODER_ROW = (
 def _va_driver_rows(any_gpu=True):
     """The VA-API driver row for an AMD or Intel GPU, for every desktop:
     hardware H.264 encoding, without which the CPU encodes. any_gpu: see
-    _va_encode_driver (False for Hyprland)."""
+    _va_encode_driver (False for Hyprland on AMD/Intel, which encodes on
+    the GPU it renders on; True on NVIDIA, where the iGPU's VA-API is a
+    fallback through xdph + GStreamer)."""
     va = _va_encode_driver(any_gpu)
     if not va:
         return []
@@ -400,6 +402,26 @@ def _nvenc_rows():
               "fedora": "gstreamer1-plugins-bad-free",
               "opensuse": "gstreamer-plugins-bad"}, False,
              "hardware H.264 encode on NVIDIA (else the CPU encodes)")]
+
+
+def _gst_va_encoder():
+    return bool(shutil.which("gst-inspect-1.0") and any(
+        gstreamer.gst_inspect(e) for e in ("vah264enc", "vah264lpenc")))
+
+
+def _gst_va_rows():
+    """GStreamer's VA-API encoders (vah264enc) for an AMD or Intel GPU: what
+    GNOME and KDE encode with, and Hyprland on a hybrid laptop (Hyprland
+    renders on NVIDIA, and wf-recorder can't hand frames to the AMD/Intel
+    GPU with FFmpeg 8+, so its VA-API goes through xdph + GStreamer). Arch
+    packages them apart from gst-plugins-bad, and nothing pulls them in."""
+    if not _va_encode_driver(any_gpu=True):
+        return []
+    return [("VA-API (GStreamer)", _gst_va_encoder,
+             {"arch": "gst-plugin-va", "debian": "gstreamer1.0-plugins-bad",
+              "fedora": "gstreamer1-plugins-bad-free",
+              "opensuse": "gstreamer-plugins-bad"}, False,
+             "GStreamer's VA-API H.264 encoder for Intel/AMD")]
 
 
 def _kscreen_doctor_debian_package():
@@ -454,18 +476,19 @@ DEPS = {
          {"arch": "libva-utils", "debian": "vainfo", "fedora": "libva-utils",
                                                      "opensuse": "libva-utils"},
          False, "VA-API capability detection"),
-    ] + _va_driver_rows(any_gpu=False)
-      + (_NVIDIA_ZERO_COPY if _hyprland_on_nvidia() else []),
+    ] + _va_driver_rows(any_gpu=_hyprland_on_nvidia())
+      + (_NVIDIA_ZERO_COPY + _gst_va_rows() if _hyprland_on_nvidia() else []),
     "gnome": [_GST_LAUNCH_ROW, _python_gi("talks to Mutter over D-Bus")]
              + _GSTREAMER_ELEMENT_ROWS + [_GST_SOFTWARE_ENCODER_ROW]
-             + _va_driver_rows() + _nvenc_rows(),
+             + _va_driver_rows() + _gst_va_rows() + _nvenc_rows(),
     "kde": [("kscreen-doctor", _bin("kscreen-doctor"),
              {"arch": "libkscreen", "debian": _kscreen_doctor_debian_package(),
               "fedora": "libkscreen",
               "opensuse": "libkscreen6-plugin"}, True,
              "places and scales the phone's monitor")]
            + _KWIN_HELPER_BUILD_ROWS + _GSTREAMER_PIPELINE_ROWS
-           + [_GST_SOFTWARE_ENCODER_ROW] + _va_driver_rows() + _nvenc_rows(),
+           + [_GST_SOFTWARE_ENCODER_ROW] + _va_driver_rows() + _gst_va_rows()
+           + _nvenc_rows(),
     "common": [
         ("openssl", _bin("openssl"),
          {"arch": "openssl", "debian": "openssl", "fedora": "openssl",

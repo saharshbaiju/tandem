@@ -49,6 +49,14 @@ data class ServerConfig(
      * which don't say (0.8 fits by default).
      */
     val fitsDevice: Boolean? = null,
+    /**
+     * The FPS set on the computer, when the phones agreed on less than that
+     * ([fps] is the rate in use; linux/frame_rate.py). 0 from daemons that
+     * don't say, which always stream at [fps].
+     */
+    val fpsMax: Int = 0,
+    /** Why [fps] is below [fpsMax]: "display", "decoder", "decoder lag" or "". */
+    val fpsReason: String = "",
 ) {
     /** The encoder's target bitrate in bits per second, or 0 when the banner doesn't say. */
     val bitrateBps: Long get() = parseBitrate(bitrate)
@@ -172,6 +180,14 @@ class StreamSession(
     @Volatile private var screenSize: Pair<Int, Int>? = null
     /** [screenSize] is a deliberate turn the computer should apply at once. */
     @Volatile private var screenSizeNow = false
+    /** This display's refresh rates at its resolution, from [setDisplayRates]. */
+    @Volatile private var displayRates: List<Float> = emptyList()
+    /** [width, height, fps] the hardware decoder claims, for the RATE frame. */
+    @Volatile private var decoderPoints: List<IntArray> = emptyList()
+    /** The stream size [decoderPoints] were worked out for. */
+    private var decoderPointsFor = ""
+    /** A rate the decoder was measured to keep up with (0 = none). */
+    @Volatile private var sustainedFps = 0
 
     /** The host that answered (one of the target's candidate hosts). */
     @Volatile var connectedHost: String? = null
@@ -216,6 +232,19 @@ class StreamSession(
         screenSize = size
         screenSizeNow = now
         sender?.screenSizeChanged()
+    }
+
+    /**
+     * Tell the computer the refresh rates this display offers at its
+     * resolution, so it never streams more frames than the screen can show
+     * (linux/frame_rate.py). Sent in a RATE frame once the computer's
+     * settings arrive, and again whenever this or what the phone can decode
+     * changes. Daemons that predate it ignore the frame.
+     */
+    fun setDisplayRates(rates: List<Float>) {
+        if (rates == displayRates) return
+        displayRates = rates
+        sender?.rateChanged()
     }
 
     /**
@@ -279,6 +308,9 @@ class StreamSession(
                         if (!it.isH264) throw SessionEnd(unsupportedCodec(it.codec), final = true)
                         serverConfig = it
                         listener.onServerConfig(this, it)
+                        // The first RATE waits for this; later ones only
+                        // when the stream's size changed what to report.
+                        if (updateDecoderPoints(it)) sender?.rateChanged()
                     }
                     FrameReader.TYPE_INPUT_STATE -> parseInputState(frame.body)
                     FrameReader.TYPE_PING -> {}   // keepalive: resets the read timeout
@@ -493,6 +525,8 @@ class StreamSession(
             host = o.optString("host", ""),
             backend = o.optString("backend", ""),
             fitsDevice = if (o.has("fit")) o.optBoolean("fit") else null,
+            fpsMax = o.optInt("fps_max", 0),
+            fpsReason = o.optString("fps_reason", ""),
         )
     } catch (e: Exception) {
         Log.w(TAG, "bad config frame", e)
@@ -582,6 +616,46 @@ class StreamSession(
 
     // ------------------------------------------------------------------ decode
 
+    /**
+     * Work out what the hardware decoder claims for the stream's size (and
+     * this screen's, which a computer fitting its monitor to the phone is
+     * about to switch to), for the RATE frame. Only when the size changed:
+     * it reads the codec list. True if the report changed.
+     */
+    private fun updateDecoderPoints(config: ServerConfig): Boolean {
+        val sizes = listOfNotNull(
+            (config.width to config.height).takeIf { it.first > 0 && it.second > 0 },
+            screenSize,
+        ).distinct()
+        val key = sizes.joinToString { "${it.first}x${it.second}" }
+        if (key == decoderPointsFor) return false
+        decoderPointsFor = key
+        decoderPoints = sizes.mapNotNull { (w, h) ->
+            VideoDecoder.maxDecodableFps(w, h)?.let { intArrayOf(w, h, it) }
+        }
+        // A rate measured on this size in the last few minutes (a
+        // reconnect) still holds; a new size, or an old measurement (the
+        // phone may have cooled down since), starts without one.
+        sustainedFps = config.takeIf { it.width > 0 }
+            ?.let { SUSTAINED_BY_SIZE["${it.width}x${it.height}"] }
+            ?.takeIf { SystemClock.elapsedRealtime() - it.atMs < SUSTAINED_FOR_MS }
+            ?.fps ?: 0
+        return true
+    }
+
+    /** The decoder was measured keeping up with only [fps]: ask the computer for that. */
+    private fun reportSustainedFps(fps: Int) {
+        val cfg = serverConfig ?: return
+        Log.w(TAG, "the decoder keeps up with only about $fps fps at " +
+            "${cfg.width}x${cfg.height}; asking the computer for $fps")
+        sustainedFps = fps
+        if (cfg.width > 0) {
+            SUSTAINED_BY_SIZE["${cfg.width}x${cfg.height}"] =
+                MeasuredRate(fps, SystemClock.elapsedRealtime())
+        }
+        sender?.rateChanged()
+    }
+
     /** One received NAL waiting for the decode thread. */
     private class QueuedNal(val nal: ByteArray, val arrivedNs: Long)
 
@@ -603,6 +677,8 @@ class StreamSession(
         private var lagGraceUntilMs = 0L
         private var lastKeyframeAskMs = 0L
         private val codecError = AtomicReference<MediaCodec.CodecException?>(null)
+        /** Tells a decoder too slow for the stream's rate from a network hiccup. */
+        private val load = DecodeLoadMeter()
 
         private lateinit var decoder: VideoDecoder
 
@@ -635,6 +711,7 @@ class StreamSession(
             raiseThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             decoder = VideoDecoder(surface, object : VideoDecoder.Events {
                 override fun onFrameRendered() {
+                    load.onRendered(SystemClock.elapsedRealtime())
                     if (!firstFrameShown) {
                         firstFrameShown = true
                         listener.onFirstFrame(this@StreamSession)
@@ -696,10 +773,13 @@ class StreamSession(
             if (au.keyframe) {
                 val sp = sps ?: return
                 val pp = pps ?: return
-                // A different SPS means the resolution/profile changed.
-                if (decoder.isConfigured && !sp.contentEquals(decoder.configuredSps)) decoder.release()
+                val cfg = serverConfig
+                // A different SPS means the resolution/profile changed. A new
+                // frame rate keeps the SPS, but the decoder's operating rate
+                // (and which decoder suits it best) follows the rate in use.
+                if (decoder.isConfigured && (!sp.contentEquals(decoder.configuredSps) ||
+                        (cfg != null && cfg.fps != decoder.configuredFps))) decoder.release()
                 if (!decoder.isConfigured) {
-                    val cfg = serverConfig
                     decoder.configure(sp, pp, cfg?.width ?: 0, cfg?.height ?: 0, cfg?.fps ?: 0)
                     lagGraceUntilMs = SystemClock.elapsedRealtime() + LAG_GRACE_AFTER_CONFIGURE_MS
                 }
@@ -714,12 +794,16 @@ class StreamSession(
                 resyncSinceMs = 0
             }
             if (!decoder.isConfigured) return
+            // queue() waits while the decoder is full: that time is how
+            // busy the decoder is (DecodeLoadMeter).
+            val queuedFromMs = SystemClock.elapsedRealtime()
             val result = try {
                 decoder.queue(au, INPUT_WAIT_MS)
             } catch (e: IllegalStateException) {   // CodecException included
                 resetDecoder("the decoder rejected input (${e.message})")
                 return
             }
+            load.onBusy(queuedFromMs, SystemClock.elapsedRealtime())
             when (result) {
                 VideoDecoder.QueueResult.QUEUED -> {}
                 VideoDecoder.QueueResult.NO_INPUT_BUFFER ->
@@ -775,6 +859,11 @@ class StreamSession(
             queuedBytes.set(0)
             assembler.clear()
             startResync("decoder fell more than $MAX_DECODE_LAG_MS ms behind")
+            // Falling behind again and again with the decoder busy all the
+            // time: the stream is faster than this phone decodes. Ask for a
+            // rate it keeps up with instead of skipping ahead every few seconds.
+            val fps = serverConfig?.fps ?: 0
+            if (fps > 0) load.onCatchUp(lastCatchUpMs, fps)?.let { reportSustainedFps(it) }
         }
 
         /** Throw the codec away; the next keyframe recreates it. */
@@ -821,6 +910,8 @@ class StreamSession(
         private var lastKeyframeRequestMs = 0L
         /** [screenSize] hasn't gone out yet (it is sent once at the start). */
         private var screenSizeWanted = true
+        /** A RATE frame is due (sent once the computer's settings arrived). */
+        private var rateWanted = true
         @Volatile private var active = true
 
         fun queueTouches(points: List<TouchPoint>) = synchronized(lock) {
@@ -863,6 +954,23 @@ class StreamSession(
             lock.notifyAll()
         }
 
+        fun rateChanged() = synchronized(lock) {
+            rateWanted = true
+            lock.notifyAll()
+        }
+
+        /** A RATE frame can go out: wanted, and the stream's size is known. */
+        private fun rateReady() = rateWanted && serverConfig != null
+
+        /** The RATE frame to send now, or null. Call with [lock] held. */
+        private fun takeRate(): Pair<String, ByteArray>? {
+            if (!rateReady()) return null
+            rateWanted = false
+            val json = FrameRates.rateReportJson(displayRates, decoderPoints,
+                sustainedFps.takeIf { it > 0 })
+            return FrameWriter.TYPE_RATE to json.toByteArray(Charsets.US_ASCII)
+        }
+
         /** The SIZE frame to send now, or null. Call with [lock] held. */
         private fun takeScreenSize(): Pair<String, ByteArray>? {
             if (!screenSizeWanted) return null
@@ -885,7 +993,7 @@ class StreamSession(
                     val frames = ArrayList<Pair<String, ByteArray>>()
                     synchronized(lock) {
                         while (active && touches.isEmpty() && ordered.isEmpty() &&
-                            !(screenSizeWanted && screenSize != null)) {
+                            !(screenSizeWanted && screenSize != null) && !rateReady()) {
                             val now = SystemClock.elapsedRealtime()
                             val keyframeIn = keyframeDelayMs(now)
                             if (keyframeIn == 0L) break
@@ -900,6 +1008,7 @@ class StreamSession(
                             lastKeyframeRequestMs = now
                         }
                         takeScreenSize()?.let { frames += it }
+                        takeRate()?.let { frames += it }
                         touches.drainTo(frames)
                         frames += ordered
                         ordered.clear()
@@ -951,6 +1060,16 @@ class StreamSession(
         private const val LAG_GRACE_AFTER_CONFIGURE_MS = 1000L
 
         private val EMPTY = ByteArray(0)
+        /**
+         * Rates the decoder was measured keeping up with, by stream size: a
+         * reconnect within [SUSTAINED_FOR_MS] asks for the same rate at once
+         * instead of falling behind again first. After that the full rate is
+         * tried again, so a measurement taken while the phone was hot (or
+         * busy with something else) doesn't hold until the app is killed.
+         */
+        private val SUSTAINED_BY_SIZE = java.util.concurrent.ConcurrentHashMap<String, MeasuredRate>()
+        private const val SUSTAINED_FOR_MS = 10 * 60_000L
+        private class MeasuredRate(val fps: Int, val atMs: Long)
         private val DISCONTINUITY = QueuedNal(ByteArray(0), 0)
 
         const val CERT_CHANGED = "This isn't the computer you paired with: its security " +
@@ -1210,6 +1329,9 @@ internal class VideoDecoder(private val surface: Surface, private val events: Ev
 
     var configuredSps: ByteArray? = null
         private set
+    /** The banner fps the current codec was configured for (its operating rate). */
+    var configuredFps = 0
+        private set
     val isConfigured: Boolean get() = codec != null
 
     private val rendered = AtomicLong(0)
@@ -1304,6 +1426,7 @@ internal class VideoDecoder(private val surface: Surface, private val events: Ev
                     c.start()
                     candidateIndex = index
                     configuredSps = sps
+                    configuredFps = fps
                     Log.i(TAG, "decoder ${info.name} configured for ${w}x$h" +
                         (if (fps > 0) "@$fps" else "") + (if (tuned) "" else " (plain settings)"))
                     return
@@ -1469,6 +1592,38 @@ internal class VideoDecoder(private val surface: Surface, private val events: Ev
 
     companion object {
         private const val TAG = "VideoDecoder"
+
+        /**
+         * The fastest of [FrameRates.DECODER_PROBE_RATES] a hardware H.264
+         * decoder keeps up with at [w] x [h], judged by its performance
+         * points' macroblock throughput ([FrameRates.maxDecodable]), or null
+         * when none says (Android 9 and older, a decoder that lists no
+         * points, or none that fits the size). The codecs' plain
+         * VideoCapabilities frame-rate ranges are not used: hardware decoders
+         * often under-report them (see chooseDecoders).
+         */
+        fun maxDecodableFps(w: Int, h: Int): Int? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || w <= 0 || h <= 0) return null
+            val points = try {
+                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
+                    !info.isEncoder && info.isHardwareAccelerated && !info.isAlias &&
+                        !info.name.endsWith(".secure") &&
+                        info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) }
+                }.flatMap { info ->
+                    info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                        .videoCapabilities?.supportedPerformancePoints.orEmpty()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "decoder performance points unavailable", e)
+                emptyList()
+            }
+            if (points.isEmpty()) return null
+            return FrameRates.maxDecodable(points.map { point ->
+                FrameRates.PerformancePointProbe { pw, ph, fps ->
+                    point.covers(MediaCodecInfo.VideoCapabilities.PerformancePoint(pw, ph, fps))
+                }
+            }, w, h)
+        }
         private const val MAX_INPUT_BYTES = 24L * 1024 * 1024
         /** More than the largest H.264 reorder buffer (16 frames). */
         private const val STALL_MIN_INPUTS = 20

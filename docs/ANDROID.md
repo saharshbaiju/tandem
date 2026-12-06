@@ -115,7 +115,9 @@ reveal.
 over the desktop. The only chrome is a slim handle on the right edge. It fades
 after about 3 s, and a tap on the video brings it back. The handle opens a side
 sheet with the stream's details: the computer's name, the link (USB tethering,
-Wi-Fi or adb) and address, resolution, refresh rate, scale, position, quality,
+Wi-Fi or adb) and address, resolution, refresh rate (*45 Hz (max 60,
+decoder)* when the phones agreed on less than the computer's setting, see
+*Frame rate* below), scale, position, quality,
 desktop (Hyprland, GNOME or KDE Plasma), and touch (on, off and why, or
 *Pointer*). Under the details are a **Touch / Pointer** switch (a finger icon
 and an arrow icon, see *Pointer mode* below), a **rotate** button (see
@@ -134,6 +136,37 @@ picture fills the screen with no black bars. The app needs nothing else for it: 
 new size arrives as a new SPS, and the decoder and the letterbox follow it as they
 do for any resolution change. See *Fit to device* in
 [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+
+**Frame rate** (`FrameRates`, `DecodeLoadMeter`). The FPS set on the computer
+is a ceiling: the app tells the computer what its display and decoder can
+take, and the computer streams at the highest rate every phone watching can
+use (see *Frame-rate agreement* in [`ARCHITECTURE.md`](./ARCHITECTURE.md)).
+Once the computer's settings (`ASX1`) arrive, the app sends a `RATE` frame
+with:
+
+- the display's refresh rates at its current resolution;
+- for the stream's size and this screen's size, the fastest rate a hardware
+  decoder keeps up with by its performance points (`VideoDecoder.maxDecodableFps`,
+  Android 10 and later). A point is judged by its macroblock throughput
+  (`FrameRates.maxDecodable`), not by whether `PerformancePoint.covers` takes
+  the stream at that rate: covers also wants the point's own frame rate to be
+  high enough, so a phone listing 1920x1080@60 and 3840x2160@30 would be called
+  a 30 fps decoder for a 2400x1080 stream, which only fits the 4K point. Its
+  throughput (972,000 macroblocks a second) carries 2400x1080 at 95 fps, so the
+  claim is 90. Android has no getters for a point, so `maxDecodable` reads it
+  through `covers` alone: the point's frame rate from a one-macroblock picture,
+  its throughput from a picture as wide as the stream at that frame rate. A
+  size no point fits makes no claim;
+- once measured, the rate the decoder keeps up with (`sustained_fps`, below).
+
+It sends it again when the stream's size changes, when the display's refresh
+rates change (they are read with every layout change, so folding or
+unfolding a foldable, which moves the app to a panel with other rates, is
+reported at once), or when a new measurement comes in. The banner's `fps` is then the rate in use, and `fps_max` and
+`fps_reason` say what it was lowered from and why; the side sheet shows *45 Hz
+(max 60, decoder)*. A new `fps` re-creates the decoder at the next keyframe
+(its operating rate, and which decoder suits best, depend on it), and the
+display mode follows it (*Refresh rate* in 4.1).
 
 **Portrait** (`OrientationWatcher`, `MainActivity.setPortrait`). The app runs
 locked to landscape (`userLandscape` in the manifest), and while streaming it
@@ -263,12 +296,14 @@ app/src/main/java/io/github/saharshbaiju/tandem/
   MainActivity.kt          UI state machine, scanner, transitions, side sheet, lifecycle
   StreamSession.kt         connect (raced on all hosts) → TLS + pairing → socket reader;
                            Feeder (access units, recovery), VideoDecoder (async MediaCodec),
-                           Sender (touches, keys, pointer, KEYQ, PING, SIZE), BacklogMeter
+                           Sender (touches, keys, pointer, KEYQ, PING, SIZE, RATE), BacklogMeter
   SecureChannel.kt         TLS with certificate pinning, pairing-key proofs (HMAC),
                            pairing-code format (mirrors linux/secure_link.py)
   FrameReader.kt           the daemon's framed protocol: NALU / ASX1 / PING / INPT
   FrameWriter.kt           phone-to-computer frames: HELO / AUTH / TUCH / KEYS / PNTR /
-                           KEYQ / PING / SIZE
+                           KEYQ / PING / SIZE / RATE
+  FrameRates.kt            frame-rate agreement: display mode choice, the RATE body,
+                           DecodeLoadMeter (is the decoder too slow for the stream?)
   TouchForwarder.kt        MotionEvent → TUCH (fractions of the video picture); TouchQueue
   PointerGestures.kt       pointer mode: taps, drags, holds, two-finger scrolls → PNTR
                            (PointerEvent)
@@ -347,7 +382,10 @@ The activity moves through `IDLE → CONNECTING → LIVE ⇄ RECONNECTING → ID
   current resolution (`preferredDisplayModeId`), preferring a whole multiple of
   the stream's fps. A 60 fps stream on a 144 or 120 Hz panel gets 120 Hz, with no
   judder, and touches are sampled at the panel's full rate. The request is
-  cleared when idle. `Surface.setFrameRate` is not used: it invites the system to
+  cleared when idle. The fps is the rate the phones agreed on (`ASX1`'s
+  `fps`), and the same list of refresh rates goes to the computer in `RATE`,
+  so the computer never streams faster than the panel shows
+  (`FrameRates.bestRefresh`). `Surface.setFrameRate` is not used: it invites the system to
   drop a 120 Hz panel to 60 Hz, which doubles the vsync wait.
 - **Back gesture** (Android 10 and later). While live with touch on (or pointer
   mode on and offered by the computer) and the sheet closed, a 32 × 200 dp strip in the middle of each side edge is excluded
@@ -382,7 +420,7 @@ A session runs on four threads, so that no stage waits on another:
 | Socket reader (`StreamSession.run`) | `DISPLAY` | Connects, runs the handshake, then only reads frames. It never waits on the decoder |
 | `Feeder` (`stream-decode`) | `URGENT_DISPLAY` | Owns the codec. Builds access units, feeds the decoder, recovers locally |
 | `VideoDecoder` callbacks (`stream-decoder`, a `HandlerThread`) | `URGENT_DISPLAY` | `MediaCodec` in asynchronous mode. Each decoded frame is released to the Surface at once |
-| `Sender` | | Writes touches, `KEYS`, `PNTR`, `KEYQ`, `PING` and `SIZE` in batches |
+| `Sender` | | Writes touches, `KEYS`, `PNTR`, `KEYQ`, `PING`, `SIZE` and `RATE` in batches |
 
 The Sender is started before the Feeder, so a keyframe request the Feeder makes
 straight away is not lost.
@@ -424,7 +462,10 @@ second, and the Sender sends one after 1 s with nothing else to send, which
 turns on the daemon's read timeout for this phone. `ASX1` becomes a
 `ServerConfig`, which the side sheet shows; its `fit` field (`fitsDevice`,
 null from daemons that don't send it) says whether the monitor follows the
-phone's screen. `INPT {"touch": …, "reason": …, "keys": …, "pointer": …}` becomes
+phone's screen, and `fps_max` / `fps_reason` (`fpsMax`, `fpsReason`; 0 and
+empty from older daemons) say whether `fps` was lowered by the frame-rate
+agreement. Each `ASX1` also re-reads the decoder's claims for its size and
+queues a `RATE` (*Frame rate*, section 2). `INPT {"touch": …, "reason": …, "keys": …, "pointer": …}` becomes
 an `InputState` and goes to `onInputState`, which sets touch on or off and
 enables or disables typing and pointer mode. A daemon before 0.9.0 sends no
 `keys` or `pointer`, which reads as false. `NALU` goes to the Feeder's
@@ -515,6 +556,30 @@ skipped, so the phone drops stale video and asks for a keyframe:
   `KEYQ` is sent at once. All the stale data was in this queue, so there is
   nothing left in the socket to read past.
 
+**Decode load: a stream too fast for the decoder** (`DecodeLoadMeter`). A
+decoder slower than the stream fills its input buffers; every frame queued
+there is delay on the screen, and the Feeder's queue then passes 250 ms and
+catches up, every 3 s or so. Skipping ahead treats the symptom; the cure is a
+lower frame rate. So the Feeder measures how long each `queue()` waits for a
+free input buffer (a full decoder) and the decoder callback counts rendered
+frames, over the last 2 s. At a catch-up, the decoder is to blame only if the
+decode thread spent at least half of those 2 s waiting for it; a network burst
+never fills the decoder that long. Two such catch-ups within 10 s mean the
+stream is too fast: the rate it rendered at, rounded down to a standard rate
+(120, 90, 75, 60, 50, 48, 45, 40, 30, 25, 24, 20 or 15), goes to the computer
+as `sustained_fps` in `RATE`, which lowers the stream to it (never below 15).
+A rate at or above the stream's is never reported, and reports only go down.
+A window in which the decoder rendered fewer than 30% of the stream's frames is
+no measurement and is not reported either: a decoder that was blocked yet put
+out next to nothing stalled (heat, one huge keyframe, a vendor decoder holding
+every input buffer) rather than ran at full load, and its few frames would ask
+for 15. So one report never asks for less than about a third of the stream's
+rate. The rate is remembered per stream size for 10 minutes, so a reconnect
+in that time asks for it at once instead of falling behind again first; after
+that the full rate is tried again (the phone may have cooled down). The log
+says *the decoder keeps up with only about 45 fps at 2772x1280; asking the
+computer for 45*.
+
 The app no longer sets `SO_RCVBUF`, so the kernel's auto-tuning sizes the
 receive buffer.
 
@@ -539,13 +604,14 @@ call, so two frames can never interleave on the socket. `sendAll` writes
 several frames with one write and one flush. Older daemons ignore `KEYQ` and the
 phone's `PING`. The other phone-to-computer types are `KEYS` (`TYPE_KEY`) and
 `PNTR` (`TYPE_POINTER`), sent only when the computer's `INPT` offered them,
-and `SIZE` (`TYPE_SCREEN_SIZE`):
+and `SIZE` (`TYPE_SCREEN_SIZE`) and `RATE` (`TYPE_RATE`):
 
 | Type | Body | Meaning |
 | --- | --- | --- |
 | `KEYS` | 5 bytes, big-endian: keysym u32, pressed u8 | One key going down (1) or up (0), as an X keysym (`Keysyms.encode`). A tap is a press and a release; key repeat is the computer's job |
 | `PNTR` | 10 bytes, big-endian: action u8, button u8, x u16, y u16, dx i16, dy i16 | Pointer mode (`PointerEvent.encode`). Action 0 move, 1 button down, 2 button up, 3 scroll. Button 1 left, 2 right, 3 middle (the app sends only left and right). x/y are fractions of the picture scaled to 0..65535, as in `TUCH`. dx/dy are the scroll in 1/120 of a wheel notch, positive right / down |
 | `SIZE` | JSON `{"width": W, "height": H}`, plus `"now": true` for a deliberate turn | This screen's size as held. `now` asks the computer to apply it at once rather than after its 0.6 s settle |
+| `RATE` | JSON `{"refresh": [60.0, 120.0], "decoder": [[W, H, fps], ...], "sustained_fps": N}` | What this phone can show and decode (see *Frame rate* in section 2). `refresh`: the display's refresh rates at its resolution (at most 16). `decoder`: the fastest rate a hardware decoder claims at each size (at most 8; omitted entries on Android 9 and older). `sustained_fps`: only after `DecodeLoadMeter` measured the decoder falling behind. Sent once the first `ASX1` arrived, in the same batch as anything else pending, and when any of it changes. Older daemons ignore it |
 
 In the Sender, `KEYS` and `PNTR` share one ordered queue (at most 256 frames;
 on overflow the oldest goes), so a key never overtakes a click or another key.

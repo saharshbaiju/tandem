@@ -25,33 +25,54 @@ def with_filters(options):
                              lambda name: options.get(name, frozenset()))
 
 
-class WfRecorderArgsTest(unittest.TestCase):
+class WfRecorderFiltersTest(unittest.TestCase):
+    """hyprland.wf_recorder_filters: the colour part of wf-recorder's -F
+    and whether the stream is labelled BT.709 (-p TAGS)."""
+
     def test_cpu_encoders_convert_with_swscale_and_label(self):
         with with_filters({"scale": ALL}):
             for encoder in ("libx264", "libopenh264"):
-                self.assertEqual(colour.wf_recorder_args(encoder), [
-                    "-F", "scale=out_color_matrix=bt709:out_range=tv,"
-                          "format=yuv420p"] + TAGS)
+                self.assertEqual(hyprland.wf_recorder_filters(encoder, False), (
+                    "scale=out_color_matrix=bt709:out_range=tv,"
+                    "format=yuv420p", True))
 
     def test_vaapi_converts_on_the_gpu(self):
         with with_filters({"scale_vaapi": ALL}):
-            self.assertEqual(colour.wf_recorder_args("h264_vaapi"), [
-                "-F", "scale_vaapi=format=nv12:out_color_matrix=bt709:"
-                      "out_range=tv"] + TAGS)
+            self.assertEqual(hyprland.wf_recorder_filters("h264_vaapi", False), (
+                "scale_vaapi=format=nv12:out_color_matrix=bt709:"
+                "out_range=tv", True))
 
     def test_nvenc_converts_itself_from_the_labels(self):
         with with_filters({}):
-            self.assertEqual(colour.wf_recorder_args("h264_nvenc"), TAGS)
+            self.assertEqual(hyprland.wf_recorder_filters("h264_nvenc", False),
+                             (None, True))
 
-    def test_old_scale_vaapi_is_left_alone_not_mislabelled(self):
+    def test_old_scale_vaapi_gets_wf_recorders_own_filter_unlabelled(self):
+        # Any -F replaces wf-recorder's default, and VA surfaces must be NV12.
         with with_filters({"scale_vaapi": frozenset({"format"})}):
-            self.assertEqual(colour.wf_recorder_args("h264_vaapi"), [])
+            self.assertEqual(hyprland.wf_recorder_filters("h264_vaapi", False),
+                             (hyprland.WF_VAAPI_FILTER, False))
+
+    def test_vaapi_from_another_gpu_uploads_first(self):
+        with with_filters({"scale_vaapi": ALL}):
+            convert, _ = hyprland.wf_recorder_filters("h264_vaapi", False,
+                                                      upload=True)
+        self.assertTrue(convert.startswith("hwupload,scale_vaapi="))
+
+    def test_plain_colour_converts_and_labels_nothing(self):
+        with with_filters({"scale": ALL, "scale_vaapi": ALL}):
+            self.assertEqual(hyprland.wf_recorder_filters("libx264", True),
+                             (None, False))
+            self.assertEqual(hyprland.wf_recorder_filters("h264_nvenc", True),
+                             (None, False))
+            self.assertEqual(hyprland.wf_recorder_filters("h264_vaapi", True),
+                             (hyprland.WF_VAAPI_FILTER, False))
 
     def test_without_an_ffmpeg_binary_swscale_is_assumed(self):
         with with_filters({}):
-            self.assertEqual(colour.wf_recorder_args("libx264")[:2], [
-                "-F", "scale=out_color_matrix=bt709:out_range=tv,"
-                      "format=yuv420p"])
+            self.assertEqual(hyprland.wf_recorder_filters("libx264", False)[0],
+                             "scale=out_color_matrix=bt709:out_range=tv,"
+                             "format=yuv420p")
 
     def test_gst_caps(self):
         self.assertEqual(colour.gst_caps("video/x-raw,format=NV12"),

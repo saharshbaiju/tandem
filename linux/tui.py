@@ -109,6 +109,11 @@ LIVE_KEYS = ("side", "scale")
 # The daemon's lines saying the monitor's size changed (device_fit.py).
 MONITOR_SIZE_LINE = re.compile(r"(?:virtual monitor is now|starting at the "
                                r"last device's size) (\d+)x(\d+)")
+# The daemon's line saying the phones agreed on a frame rate (frame_rate.py):
+# "stream fps is now 45 (max 60; 192.168.1.5's display ...)", or
+# "stream fps is now 60 (the maximum)" once nothing limits it.
+STREAM_FPS_LINE = re.compile(r"stream fps is now (\d+) "
+                             r"\((?:max \d+; (.*)|the maximum)\)")
 # Daemon log lines kept for the live view (all of them go to the log file).
 LOG_LINES_KEPT = 200
 ENCODING_LINE = gstreamer.ENCODING_LINE      # "encoding: x264enc on the CPU"
@@ -134,6 +139,7 @@ class Stream:
         self.touch_status = ""          # daemon's "touch input: ..." verdict
         self.monitor_size = None        # (w, h) once fitted to a phone
         self.encoding = None            # ("x264enc", "CPU") once one runs
+        self.stream_fps = None          # (fps, why) once the phones lowered it
         self.notice = ""                # e.g. "port 5000 is used by …"
         self.stop = threading.Event()
         # True from start() until disconnect() removed the monitor. A daemon
@@ -247,6 +253,10 @@ class Stream:
                 self.monitor_size = (int(match[1]), int(match[2]))
             elif ENCODING_LINE.search(line):
                 self.encoding = ENCODING_LINE.search(line).groups()
+            elif STREAM_FPS_LINE.search(line):
+                match = STREAM_FPS_LINE.search(line)
+                self.stream_fps = ((int(match[1]), match[2])
+                                   if match[2] else None)
             elif "touch input:" in line:
                 self.touch_status = line.split("touch input:", 1)[1].strip()
             elif "error:" in line:
@@ -284,6 +294,7 @@ class Stream:
         self.state = {"live": 0, "ever": False}
         self.touch_status = ""
         self.encoding = None
+        self.stream_fps = None
         self.start()
 
     def disconnect(self, win=None):
@@ -492,6 +503,16 @@ def deps_screen(win, cfg):
             return
 
 
+def fps_text(cfg, stream_fps):
+    """The live view's frame rate: the FPS setting, or the lower rate the
+    phones agreed on and why ("45 (max 60: 192.168.1.5's display shows at
+    most 45 Hz)")."""
+    if not stream_fps or stream_fps[0] >= cfg.fps:
+        return str(cfg.fps)
+    fps, why = stream_fps
+    return f"{fps} (max {cfg.fps}: {why})"
+
+
 def encoding_text(encoding):
     """The live view's encoder note: "  x264enc on the CPU", or "" until the
     daemon says which encoder runs."""
@@ -594,7 +615,9 @@ def configure_screen(win, cfg, live=False):
         ("Desktop backend", "choice", "backend", ["auto"] + list(backends.NAMES)),
         ("Screen side", "choice", "side", ["right", "left", "up", "down"]),
         ("Resolution", "resolution", None, None),
-        ("Refresh (FPS)", "choice", "fps", [30, 60, 120]),
+        # A maximum: a phone that can't show or decode that many lowers it
+        # while it is connected (frame_rate.py; the live view shows the rate).
+        ("Max FPS", "choice", "fps", [30, 60, 120]),
         ("Desktop scale", "choice", "scale", [1.0, 1.25, 1.5, 2.0]),
         ("Quality", "choice", "quality", ["low", "medium", "high", "ultra"]),
         ("Encoder", "encoder", "encoder", None),
@@ -903,7 +926,8 @@ def live_screen(win, stream):
 
             addstr(win, 5, 2, f"Desktop : {backends.describe(cfg.resolved_backend())}")
             size = resolution_text(cfg, stream.monitor_size)
-            addstr(win, 6, 2, f"Monitor : {size}@{cfg.fps}  "
+            addstr(win, 6, 2, f"Monitor : {size}@"
+                              f"{fps_text(cfg, stream.stream_fps)}  "
                               f"side={cfg.side}  scale={cfg.scale}")
             addstr(win, 7, 2, f"Stream  : h264 @ {cfg.bitrate()}  port {cfg.port}"
                               + encoding_text(stream.encoding))

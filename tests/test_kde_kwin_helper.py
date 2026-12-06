@@ -284,7 +284,7 @@ class KdeDependencyRowsTest(unittest.TestCase):
                 # Only the encoder extras are optional: the CPU fallback,
                 # and the GPU drivers the machine's GPUs call for.
                 self.assertTrue(row[3] or row[0] in (
-                    "CPU encoder (fallback)", "VA-API driver",
+                    "CPU encoder (fallback)", "VA-API driver", "VA-API (GStreamer)",
                     "NVENC (GStreamer)"))
 
     def test_build_rows_pass_when_the_helper_is_already_built(self):

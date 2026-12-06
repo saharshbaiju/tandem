@@ -427,10 +427,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
 
     /**
      * The area the picture can fill (the whole window: it is drawn under the
-     * system bars), for the computer to size its monitor to.
+     * system bars), for the computer to size its monitor to, and the
+     * display's refresh rates, for it to pick a frame rate.
      */
     private fun reportScreenSize() {
-        session?.setScreenSize(b.root.width, b.root.height)
+        val session = session ?: return
+        session.setScreenSize(b.root.width, b.root.height)
+        // What the panel can show: the computer never streams faster
+        // (linux/frame_rate.py). Sent with the size because they change
+        // together: folding or unfolding a foldable moves the app to another
+        // panel with its own refresh rates, and only the layout tells.
+        // Unchanged rates are not sent again.
+        session.setDisplayRates(modesAtCurrentSize().map { it.refreshRate })
     }
 
     private fun userDisconnect(why: String) {
@@ -715,7 +723,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
             State.IDLE -> "Not connected"
         }
         b.sheetRes.text = streamSize.ifEmpty { sc?.takeIf { it.width > 0 }?.let { "${it.width} × ${it.height}" } ?: "—" }
-        b.sheetFps.text = sc?.takeIf { it.fps > 0 }?.let { "${it.fps} Hz" } ?: "—"
+        b.sheetFps.text = sc?.takeIf { it.fps > 0 }?.let { fpsText(it) } ?: "—"
         b.sheetScale.text = sc?.takeIf { it.scale > 0 }?.let { fmtScale(it.scale) } ?: "—"
         b.sheetSide.text = sc?.side?.takeIf { it.isNotEmpty() }
             ?.let { "${it.replaceFirstChar(Char::uppercase)} of main" } ?: "—"
@@ -1169,6 +1177,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
     }
 
     /**
+     * The sheet's frame rate: "60 Hz", or "45 Hz (max 60, display)" when this
+     * phone or another one watching made the computer stream below the rate
+     * set there (linux/frame_rate.py).
+     */
+    private fun fpsText(sc: ServerConfig): String {
+        if (sc.fpsMax <= sc.fps) return "${sc.fps} Hz"
+        val why = when (sc.fpsReason) {
+            "display" -> ", display"
+            "decoder", "decoder lag" -> ", decoder"
+            else -> ""
+        }
+        return "${sc.fps} Hz (max ${sc.fpsMax}$why)"
+    }
+
+    /**
      * While streaming, ask for the display's fastest refresh rate at the
      * current resolution, preferring one that is a whole multiple of the
      * stream's fps (a 60 fps stream on a 144/120 Hz panel gets 120 Hz: no
@@ -1197,20 +1220,19 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback, StreamSession.
      * (also when [fps] is 0 = unknown). 0 = no preference.
      */
     private fun displayModeFor(fps: Int): Int {
+        val sameSize = modesAtCurrentSize()
+        val rate = FrameRates.bestRefresh(sameSize.map { it.refreshRate }, fps) ?: return 0
+        return sameSize.firstOrNull { it.refreshRate == rate }?.modeId ?: 0
+    }
+
+    /** The display's modes at its current resolution (only the refresh rate differs). */
+    private fun modesAtCurrentSize(): List<android.view.Display.Mode> {
         val screen = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) this.display
-                      else @Suppress("DEPRECATION") windowManager.defaultDisplay) ?: return 0
+                      else @Suppress("DEPRECATION") windowManager.defaultDisplay) ?: return emptyList()
         val current = screen.mode
-        val sameSize = screen.supportedModes.filter {
+        return screen.supportedModes.filter {
             it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
         }
-        fun isMultiple(rate: Float): Boolean {
-            if (fps <= 0) return false
-            val ratio = rate / fps
-            return ratio >= 0.99f && kotlin.math.abs(ratio - kotlin.math.round(ratio)) < 0.02f
-        }
-        val best = sameSize.filter { isMultiple(it.refreshRate) }.maxByOrNull { it.refreshRate }
-            ?: sameSize.maxByOrNull { it.refreshRate }
-        return best?.modeId ?: 0
     }
 
     /**

@@ -30,8 +30,15 @@ class EncoderSettingTest(unittest.TestCase):
                                return_value=["vah264lpenc", "x264enc"]):
             self.assertEqual(core.Config(backend="gnome").encoder_choices(),
                              ["auto", "vah264lpenc", "x264enc"])
-        self.assertEqual(core.Config(backend="hyprland").encoder_choices(),
-                         ["auto"] + list(hyprland.ENCODER_CHOICES))
+        with mock.patch.object(hyprland, "software_encoders",
+                               return_value=["libx264", "libopenh264"]):
+            self.assertEqual(core.Config(backend="hyprland").encoder_choices(),
+                             ["auto"] + list(hyprland.ENCODER_CHOICES))
+        # an ffmpeg without OpenH264 (many distribution builds): not offered
+        with mock.patch.object(hyprland, "software_encoders",
+                               return_value=["libx264"]):
+            self.assertEqual(core.Config(backend="hyprland").encoder_choices(),
+                             ["auto", "h264_vaapi", "h264_nvenc", "libx264"])
 
     def test_a_choice_from_another_backend_is_kept(self):
         cfg = core.Config(backend="hyprland", encoder="x264enc")

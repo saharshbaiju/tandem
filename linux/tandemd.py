@@ -68,6 +68,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import about  # noqa: E402
 import backends  # noqa: E402
 import device_fit  # noqa: E402
+import frame_rate  # noqa: E402
 import secure_link  # noqa: E402
 from phone_input import MAX_INCOMING_FRAME, PhoneInput  # noqa: E402
 
@@ -164,6 +165,10 @@ def kill_stale():
 #           READ_TIMEOUT of silence (older apps never send one: no timeout).
 #   SIZE -> JSON {"width", "height"}: the phone's screen, so the monitor can
 #           be fitted to it (device_fit.py, with --fit-device).
+#   RATE -> JSON {"refresh", "decoder", "sustained_fps"}: the frame rates the
+#           phone's display and decoder can take, so the stream never runs
+#           faster than a phone can use (frame_rate.py). Can only lower the
+#           rate below --fps, never raise it.
 # Before any of these, the handshake frames HELO / CHAL / AUTH / OKAY / DENY
 # (secure_link.py). Unknown types are ignored on both ends, so new ones stay
 # compatible.
@@ -181,13 +186,23 @@ def frame(ftype, body=b""):
 PING = frame(FRAME_PING)
 
 
+def fps_max(args):
+    """The frame rate set in Configure (--fps): the most the stream runs at.
+    args.fps is the rate in use, which the phones may have lowered."""
+    return getattr(args, "fps_max", None) or args.fps
+
+
 def build_banner_payload(args, backend_name=""):
     """JSON body describing the active settings."""
     return json.dumps({
         "side": args.side,
         "width": args.width,
         "height": args.height,
+        # the rate in use (frame_rate.py); older apps pick their display
+        # mode and decoder rate from this field
         "fps": args.fps,
+        "fps_max": fps_max(args),
+        "fps_reason": getattr(args, "fps_why", ""),
         "scale": args.scale,
         "quality": args.quality,
         "bitrate": args.bitrate,
@@ -218,6 +233,11 @@ def load_banner_payload(args, backend_name=""):
                 # have been fitted to the phone since (device_fit.py).
                 data["width"], data["height"] = args.width, args.height
                 data["fit"] = bool(getattr(args, "fit_device", False))
+                # Likewise the frame rate: the file holds the maximum, the
+                # phones may have agreed on less (frame_rate.py).
+                data["fps"] = args.fps
+                data["fps_max"] = fps_max(args)
+                data["fps_reason"] = getattr(args, "fps_why", "")
                 return json.dumps(data).encode("utf-8")
         except (OSError, ValueError):
             pass
@@ -276,6 +296,7 @@ class Client:
         self.last_keyframe_ask = 0.0
         self.last_keyq = 0.0        # last KEYQ we acted on (rate limit)
         self.alive = True
+        self.rates = None           # frame_rate.PhoneRates once it sent RATE
         self._video = deque()       # (frame, enqueue time)
         self._video_bytes = 0
         self._control = deque()     # banner / INPT: never dropped, sent first
@@ -610,6 +631,9 @@ class Broadcaster:
         # (who, width, height, only_phone) -> None: a phone's SIZE report,
         # set by main() when the monitor is fitted to the device.
         self.on_device_size = None
+        # () -> None: what the phones can show or decode changed (a RATE
+        # report, a phone joining or leaving), set by main() (frame_rate.py).
+        self.on_phone_rates = None
         self._lock = threading.Lock()
         self.sps = None             # framed
         self.pps = None             # framed
@@ -655,6 +679,12 @@ class Broadcaster:
             self._ask_keyframe()
         if self.phone_input:
             self.phone_input.on_admitted(c)       # tells the phone about touch
+        # A rate kept down by a phone that has since left must go back up for
+        # a phone that limits less, and an older app never sends RATE to say
+        # so. The check waits for the settle time (a new app's RATE arrives
+        # well within it) and restarts nothing when the rate is already right.
+        if self.on_phone_rates:
+            self.on_phone_rates()
 
     def _remove(self, c):
         with self._lock:
@@ -664,6 +694,15 @@ class Broadcaster:
         if self.phone_input:
             self.phone_input.on_disconnect(c)   # lift fingers it left down
         log(f"client disconnected: {c.addr[0]}:{c.addr[1]} (total {n})")
+        # The phone that held the frame rate down may be gone; with nobody
+        # left the rate stays, so the same phone reconnecting needs no restart.
+        if n and c.rates is not None and self.on_phone_rates:
+            self.on_phone_rates()
+
+    def phone_rates(self):
+        """(address, frame_rate.PhoneRates or None) for every phone."""
+        with self._lock:
+            return [(c.addr[0], c.rates) for c in self._clients]
 
     def close_all(self):
         with self._lock:
@@ -672,8 +711,8 @@ class Broadcaster:
             c.close()
 
     def _on_client_message(self, client, frame_type, body):
-        """Frames a phone sends: keyframe requests and screen sizes here, the
-        rest is input."""
+        """Frames a phone sends: keyframe requests, screen sizes and frame
+        rates here, the rest is input."""
         if frame_type == FRAME_KEYFRAME_REQUEST:
             self.resync(client, "phone asked for a keyframe", rate_limit=True)
         elif frame_type == device_fit.FRAME_SIZE:
@@ -685,6 +724,14 @@ class Broadcaster:
                     only_phone = self._clients == [client]
                 self.on_device_size(client.addr[0], *size, only_phone,
                                     now=device_fit.wants_now(body))
+        elif frame_type == frame_rate.FRAME_RATE:
+            rates = frame_rate.parse_rates(body)
+            if rates is None:
+                log(f"client {client.addr[0]} sent unreadable frame rates")
+            elif rates != client.rates:
+                client.rates = rates
+                if self.on_phone_rates:
+                    self.on_phone_rates()
         elif self.phone_input:
             self.phone_input.on_message(client, frame_type, body)
 
@@ -1075,6 +1122,85 @@ def resize_monitor(backend, args, size, broadcaster, save=device_fit.save_last_s
     return True
 
 
+def agreed_fps(args, broadcaster, size=None):
+    """(fps, why, reason): the frame rate every connected phone can take at
+    `size` (default: the monitor's size now), at most --fps (frame_rate.py)."""
+    phones = broadcaster.phone_rates()
+    if not phones:
+        # Nobody watching: keep the rate, so the phone that agreed on it
+        # finds the stream unchanged when it reconnects.
+        return args.fps, getattr(args, "fps_why", ""), ""
+    width, height = size or (args.width, args.height)
+    return frame_rate.effective_fps(fps_max(args), phones, width, height)
+
+
+def fps_line(args, reason):
+    """The log line for a new frame rate (the TUI reads it). The max is the
+    FPS set in Configure, also when the backend's capture caps it lower
+    (cap_to_capture_rate): that is the number the TUI compares with."""
+    configured = getattr(args, "fps_configured", None) or fps_max(args)
+    if args.fps < configured:
+        why = reason or getattr(args, "fps_capture_note", "")
+        return f"stream fps is now {args.fps} (max {configured}; {why})"
+    return f"stream fps is now {args.fps} (the maximum)"
+
+
+def cap_to_capture_rate(args, backend):
+    """Lower the maximum frame rate to what the backend's capture delivers
+    (backend.max_fps: GNOME's and KDE's virtual monitors send at most 60
+    frames a second). Streaming above it gains nothing and costs picture:
+    the encoder would spread the bitrate over frames that never come, and
+    the phone would be told a rate the stream doesn't have."""
+    limit = getattr(backend, "max_fps", None)
+    if not isinstance(limit, int) or fps_max(args) <= limit:
+        return
+    args.fps_configured = fps_max(args)
+    args.fps_capture_note = (f"the {backend.name} virtual monitor sends at "
+                             f"most {limit} frames a second")
+    args.fps = args.fps_max = limit
+    log(fps_line(args, ""))
+
+
+def apply_stream_changes(backend, args, broadcaster, size=None):
+    """With the encoder stopped: give the monitor `size` (device_fit.py) and
+    the stream the frame rate the phones agree on (frame_rate.py).
+
+    The rate is set first, so a resize on Hyprland, whose output mode
+    carries the refresh rate, makes both changes in one mode change.
+    """
+    old_size = (args.width, args.height)
+    target = size if size and size != old_size else old_size
+    fps, why, reason = agreed_fps(args, broadcaster, target)
+    old_fps = args.fps
+    retimed = fps != old_fps
+    if retimed:
+        args.fps, args.fps_why = fps, why
+    if target != old_size:
+        resize_monitor(backend, args, target, broadcaster)
+    elif retimed and not set_refresh(backend, fps, old_fps):
+        args.fps, args.fps_why = old_fps, ""
+        retimed = False
+    if retimed:
+        log(fps_line(args, reason))
+        broadcaster.set_banner(load_banner_payload(args, backend.name))
+
+
+def set_refresh(backend, fps, old_fps):
+    """Tell the backend about a new frame rate (the encoder is stopped).
+    Backends that read args.fps when capture starts need nothing; Hyprland
+    changes its output's mode. False if that failed."""
+    change = getattr(backend, "set_refresh", None)
+    if change is None:
+        return True
+    try:
+        change(fps)
+        return True
+    except Exception as e:
+        log(f"warning: could not change the monitor's refresh rate to "
+            f"{fps} Hz ({e}); keeping {old_fps} fps")
+        return False
+
+
 # --------------------------------------------------------------------------- #
 # TCP accept loop
 # --------------------------------------------------------------------------- #
@@ -1396,7 +1522,10 @@ def main():
                     help="headless output name (Hyprland)")
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--height", type=int, default=1080)
-    ap.add_argument("--fps", type=int, default=60)
+    ap.add_argument("--fps", type=int, default=60,
+                    help="the most frames per second to stream; a phone "
+                         "whose display or decoder can't use that many "
+                         "lowers it for as long as it is connected")
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--bitrate", default="12M")
     ap.add_argument("--codec", default="h264", choices=("h264", "hevc"),
@@ -1445,6 +1574,10 @@ def main():
                          "watching it (when it is the only one); --width "
                          "and --height are the size until a phone says")
     args = ap.parse_args()
+    # args.fps is the rate in use from here on; the phones may agree on less
+    # than the configured maximum (frame_rate.py).
+    args.fps = max(1, args.fps)
+    args.fps_max, args.fps_why = args.fps, ""
 
     # Handlers first: a stop or reload that arrives during the (seconds-long)
     # setup must not kill us half-way with the default action. SIGHUP is a
@@ -1503,6 +1636,8 @@ def main():
         log(f"warning: --codec {args.codec}: the Tandem app and this daemon's "
             "keyframe handling only support h264; phones will show nothing")
 
+    cap_to_capture_rate(args, backend)
+
     if args.fit_device and not hasattr(backend, "resize"):
         log(f"note: the {backend.name} backend can't resize its monitor; "
             "keeping {}x{}".format(args.width, args.height))
@@ -1554,16 +1689,17 @@ def main():
         broadcaster.keyframes = KeyframeSource(backend, restart_evt.set)
         if hasattr(backend, "request_capture_restart"):
             backend.request_capture_restart = restart_evt.set
-        between_runs = None
+        # One coordinator for the monitor's size (SIZE, with --fit-device)
+        # and the frame rate (RATE): reports settle, then one restart.
+        fit = device_fit.DeviceFit(
+            lambda: (args.width, args.height), restart_evt.set, log,
+            rate_changed=lambda: agreed_fps(args, broadcaster)[0] != args.fps)
+        broadcaster.on_phone_rates = fit.on_rate
         if args.fit_device:
-            fit = device_fit.DeviceFit(lambda: (args.width, args.height),
-                                       restart_evt.set, log)
             broadcaster.on_device_size = fit.on_size
 
-            def between_runs():
-                size = fit.take_wanted()
-                if size and size != (args.width, args.height):
-                    resize_monitor(backend, args, size, broadcaster)
+        def between_runs():
+            apply_stream_changes(backend, args, broadcaster, fit.take_wanted())
 
         threading.Thread(target=accept_loop,
                          args=(args.host, args.port, broadcaster, gatekeeper,

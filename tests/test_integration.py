@@ -42,7 +42,8 @@ class KdePackageRowsTest(unittest.TestCase):
     def test_only_the_encoder_extras_are_optional(self):
         optional = {row[0] for row in core.DEPS["kde"] if not row[3]}
         self.assertLessEqual(optional, {"CPU encoder (fallback)",
-                                        "VA-API driver", "NVENC (GStreamer)"})
+                                        "VA-API driver", "VA-API (GStreamer)",
+                                        "NVENC (GStreamer)"})
         self.assertIn("CPU encoder (fallback)", optional)
 
     def test_kscreen_doctor_packages(self):

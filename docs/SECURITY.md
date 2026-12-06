@@ -294,7 +294,16 @@ recreated on the next start, and every phone must scan the new QR code.
   500 ms per phone, so a phone cannot make the daemon replay its GOP cache
   continuously. The last-resort encoder restart it can lead to happens at most
   once per 15 s. An exception while handling a phone's message is logged and
-  does not affect other phones.
+  does not affect other phones. `RATE` (what the phone's display and decoder
+  can take, `frame_rate.py`) is JSON within the same limit, validated field by
+  field (`parse_rates`: at most 16 refresh rates and 32 decoder entries,
+  1-1000 Hz, sizes up to 16384, booleans and odd entries skipped). It can only
+  lower the stream's frame rate, never raise it above the FPS set on the
+  computer, and never below 15 fps (the display's refresh rate and a measured
+  rate are floored at 15, a decoder's claim at 30). A rate change restarts the encoder after
+  the same 0.6 s settle as a `SIZE`, so a burst of reports costs one restart.
+  An admitted phone could hold the rate down for every viewer while it stays
+  connected; that is the same trust as the touch input it already has.
 - **The daemon listens dual-stack** on `[::]` (IPv4 and IPv6) by default. The
   same pairing and TLS requirements apply to both. Use `--host` to limit it to
   one address.

@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest import mock
 
-from backends import gnome, gstreamer
+from backends import gnome, gstreamer, xdph
 
 # Every name gnome.py exported before the helpers moved out; xdph.py,
 # hyprland.py, core.py and testsrc.py use them as gnome.<name>.
@@ -76,6 +76,29 @@ class ValuesTest(unittest.TestCase):
         self.assertEqual(gstreamer.vbv_ms(0), 2000)       # fps 0 -> 1
         self.assertEqual(gstreamer.vbv_kbits(12000, 60), 400)
         self.assertEqual(gstreamer.vbv_kbits(0, 60), 1)    # never 0
+
+    def test_keyframe_vbv_has_room_for_a_sharp_keyframe(self):
+        self.assertEqual(gstreamer.keyframe_vbv_kbits(12000, 60), 3000)  # 250 ms
+        self.assertEqual(gstreamer.keyframe_vbv_kbits(12000, 5), 4800)   # 2 frames
+        self.assertEqual(gstreamer.keyframe_vbv_ms(60), 250)
+        self.assertEqual(gstreamer.keyframe_vbv_ms(5), 400)
+        self.assertEqual(gstreamer.X264_MIN_VBV_MS,
+                         gstreamer.KEYFRAME_MIN_VBV_MS)
+
+    def test_va_cpb_never_below_half_a_second(self):
+        # vah264enc replaces a CPB under bitrate/2 with its own 2 s
+        self.assertEqual(gstreamer.va_cpb_kbits(20000, 60), 10000)
+        self.assertEqual(gstreamer.va_cpb_kbits(12001, 60), 6001)  # rounded up
+        self.assertEqual(gstreamer.va_cpb_kbits(1000, 1), 2000)    # 2 frames
+        self.assertEqual(gstreamer.va_cpb_kbits(0, 60), 1)         # never 0
+
+    def test_keyframe_interval_is_at_least_a_second(self):
+        def gop(g, fps):
+            return gstreamer.keyframe_interval(
+                types.SimpleNamespace(gop=g, fps=fps))
+        self.assertEqual(gop(30, 60), 60)
+        self.assertEqual(gop(90, 60), 90)
+        self.assertEqual(gop(30, 30), 30)
 
     def test_gst_launch_has_no_eos_flag(self):
         self.assertEqual(gstreamer.gst_launch("a ! b  c=1"),
@@ -198,10 +221,36 @@ class EncoderStartTest(unittest.TestCase):
             result = gstreamer.start_encoder(42, self.args(fps=None),
                                              "x264enc")
         self.assertEqual(result, (process, stream))
-        build.assert_called_once_with(42, 2400, 1080, 12000, 30, "x264enc",
-                                      fd=7, fps=60, pin_colour=True)
+        # GOP: at least 1 s of frames (keyframe_interval), as on Hyprland
+        build.assert_called_once_with(42, 2400, 1080, 12000, 60, "x264enc",
+                                      fd=7, fps=60, pin_colour=True,
+                                      max_fps=None)
         log.assert_called_once_with(
             "encoder x264enc; capture cmd: gst-launch-1.0 x")
+
+    def test_below_60_fps_the_capture_rate_is_capped(self):
+        """Frame-rate agreement: a 30 or 45 fps stream must not be fed the
+        compositor's 60 frames a second (twice the bitrate), but only in the
+        pinned attempt, so the plain retry drops a cap a compositor refuses."""
+        for fps, pinned, cap in ((30, True, 30), (45, True, 45),
+                                 (60, True, None), (120, True, None),
+                                 (30, False, None)):
+            with self.subTest(fps=fps, pinned=pinned), \
+                    mock.patch.object(gstreamer, "build_pipeline",
+                                      return_value=["x"]) as build, \
+                    mock.patch.object(gstreamer, "spawn_pipeline",
+                                      side_effect=lambda describe: describe(7)), \
+                    mock.patch.object(gstreamer, "log"):
+                gstreamer.start_encoder(42, self.args(fps=fps), "x264enc",
+                                        pin_colour=pinned)
+                self.assertEqual(build.call_args.kwargs["max_fps"], cap)
+
+    def test_capture_caps(self):
+        self.assertEqual(gstreamer.capture_caps(2400, 1080),
+                         "video/x-raw,width=2400,height=1080")
+        self.assertEqual(gstreamer.capture_caps(2400, 1080, 30),
+                         "video/x-raw,width=2400,height=1080,"
+                         "max-framerate=30/1")
 
 
 class PipelineTest(unittest.TestCase):
@@ -238,28 +287,39 @@ class PipelineTest(unittest.TestCase):
     def test_openh264_chain(self):
         self.assertEqual(
             gstreamer.encoder_chain("openh264enc", 4000, 60, 30),
-            "videoconvert n-threads=4 ! video/x-raw,format=I420,colorimetry=bt709 ! openh264enc "
-            "usage-type=screen rate-control=bitrate bitrate=4000000 "
+            "videoconvert n-threads=4 ! video/x-raw,format=I420,colorimetry=bt709 ! "
+            "capssetter caps=video/x-raw,framerate=30/1 ! openh264enc "
+            "usage-type=camera rate-control=bitrate bitrate=4000000 "
             "gop-size=60 complexity=low")
+
+    def test_openh264_without_capssetter_stays_in_screen_mode(self):
+        # camera mode fails on a variable frame rate ("Openh264 returned 3")
+        with FakeInspect({k: v for k, v in self.ELEMENTS.items() if k != "capssetter"}):
+            chain = gstreamer.encoder_chain("openh264enc", 4000, 60, 30)
+        self.assertIn("! openh264enc usage-type=screen ", chain)
+        self.assertNotIn("capssetter", chain)
 
     def test_va_chain_without_vapostproc_converts_on_the_cpu(self):
         self.assertEqual(
             gstreamer.encoder_chain("vah264enc", 12000, 30, 60),
-            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! vah264enc "
+            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! "
+            "capssetter caps=video/x-raw,framerate=60/1 ! vah264enc "
             "rate-control=cbr bitrate=12000 key-int-max=30 b-frames=0 "
-            "target-usage=7 cpb-size=400")
+            "target-usage=7 cpb-size=6000")
 
     def test_vaapi_chain(self):
         self.assertEqual(
             gstreamer.encoder_chain("vaapih264enc", 8000, 15, 120),
-            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! vaapih264enc "
+            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! "
+            "capssetter caps=video/x-raw,framerate=120/1 ! vaapih264enc "
             "rate-control=cbr bitrate=8000 keyframe-period=15 max-bframes=0 "
-            "cpb-length=17")
+            "cpb-length=250")
 
     def test_nvenc_chain_converts_on_the_cpu_without_cuda_elements(self):
         self.assertEqual(
             gstreamer.encoder_chain("nvh264enc", 12000, 60, 60),
-            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! nvh264enc "
+            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! "
+            "capssetter caps=video/x-raw,framerate=60/1 ! nvh264enc "
             "rc-mode=cbr bitrate=12000 gop-size=60 bframes=0 preset=p1")
 
     def test_nvenc_chain_on_the_gpu(self):
@@ -270,16 +330,42 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(
                 gstreamer.encoder_chain("nvh264enc", 12000, 60, 60),
                 "cudaupload ! cudaconvert ! video/x-raw(memory:CUDAMemory),"
-                "format=NV12,colorimetry=bt709 ! nvh264enc rc-mode=cbr "
-                "bitrate=12000 gop-size=60 bframes=0 preset=p1 "
+                "format=NV12,colorimetry=bt709 ! "
+                "capssetter caps=video/x-raw,framerate=60/1 ! nvh264enc "
+                "rc-mode=cbr bitrate=12000 gop-size=60 bframes=0 preset=p1 "
                 "tune=ultra-low-latency zerolatency=true rc-lookahead=0 "
-                "vbv-buffer-size=400")
+                "vbv-buffer-size=1200")                     # 100 ms
 
     def test_every_chain_feeds_a_420_format(self):
         for encoder in gstreamer.ENCODERS:
             with self.subTest(encoder=encoder):
                 chain = gstreamer.encoder_chain(encoder, 8000, 30)
                 self.assertRegex(chain, r"format=(NV12|I420),colorimetry=bt709 ! ")
+
+    def test_every_chain_has_the_nominal_rate_right_before_the_encoder(self):
+        # PipeWire announces framerate=0/1; VA and NVENC would assume 30 fps
+        # and send twice the bitrate at 60.
+        for encoder in gstreamer.ENCODERS:
+            with self.subTest(encoder=encoder):
+                chain = gstreamer.encoder_chain(encoder, 8000, 30, 60)
+                self.assertRegex(chain, r"capssetter caps=video/x-raw,"
+                                        rf"framerate=60/1 ! {encoder} ")
+
+    def test_without_capssetter_every_chain_still_builds(self):
+        with FakeInspect({k: v for k, v in self.ELEMENTS.items() if k != "capssetter"}):
+            for encoder in gstreamer.ENCODERS:
+                with self.subTest(encoder=encoder):
+                    self.assertNotIn("capssetter",
+                                     gstreamer.encoder_chain(encoder, 8000, 30))
+
+    def test_va_on_a_second_gpu_uses_that_gpus_postproc(self):
+        elements = dict(self.ELEMENTS, varenderD129h264enc=("cpb-size",),
+                        varenderD129postproc=())
+        with FakeInspect(elements):
+            chain = gstreamer.encoder_chain("varenderD129h264enc", 12000, 30, 60)
+        self.assertTrue(chain.startswith(
+            "varenderD129postproc ! video/x-raw(memory:VAMemory),format=NV12"))
+        self.assertIn("! varenderD129h264enc rate-control=cbr", chain)
 
     def test_unknown_encoder_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -303,6 +389,88 @@ class PipelineTest(unittest.TestCase):
         gstreamer._inspect_cache["pipewiresrc"] = inspect_output()
         self.assertEqual(gstreamer.pipewiresrc(5, "always-copy=true"),
                          "pipewiresrc path=5 do-timestamp=true always-copy=true")
+
+
+class VaRateControlTest(unittest.TestCase):
+    def test_vbr_peak_is_the_chosen_bitrate(self):
+        # VBR's peak is bitrate * 100 / target-percentage (default 66), which
+        # would raise the CPB floor too.
+        vbr_only = ('rate-control        : mode\n'
+                    '                      Enum "X" Default: 4, "vbr"\n'
+                    '                         (4): vbr              - V\n'
+                    '                         (16): cqp             - Q\n')
+        text = (inspect_output("cpb-size", "target-percentage") + vbr_only)
+        with FakeInspect({"capssetter": ("caps",), "videoconvert": ()}):
+            gstreamer._inspect_cache["vah264enc"] = text
+            chain = gstreamer.encoder_chain("vah264enc", 20000, 60, 60)
+        self.assertIn("rate-control=vbr", chain)
+        self.assertIn("cpb-size=10000", chain)
+        self.assertIn("target-percentage=100", chain)
+
+    def test_cbr_leaves_target_percentage_alone(self):
+        with FakeInspect({"capssetter": ("caps",), "videoconvert": (),
+                          "vah264enc": ("cpb-size", "target-percentage")}):
+            chain = gstreamer.encoder_chain("vah264enc", 20000, 60, 60)
+        self.assertNotIn("target-percentage", chain)
+
+
+class VaEncoderOnTest(unittest.TestCase):
+    """va_encoder_on: the VA element that encodes on a given render node
+    (GStreamer names the first VA GPU's vah264enc, a second one's
+    varenderD129h264enc)."""
+
+    @staticmethod
+    def element(node):
+        return inspect_output("cpb-size") + (
+            f"  device-path         : DRM device path\n"
+            f"                        flags: readable\n"
+            f'                        String. Default: "{node}"\n')
+
+    def test_picks_the_element_on_the_requested_node(self):
+        with FakeInspect({}):
+            gstreamer._inspect_cache.update({
+                "vah264enc": self.element("/dev/dri/renderD128"),
+                "varenderD129h264enc": self.element("/dev/dri/renderD129")})
+            self.assertEqual(gstreamer.va_encoder_on("/dev/dri/renderD128"),
+                             "vah264enc")
+            self.assertEqual(gstreamer.va_encoder_on("/dev/dri/renderD129"),
+                             "varenderD129h264enc")
+            self.assertIsNone(gstreamer.va_encoder_on("/dev/dri/renderD130"))
+
+    def test_low_power_encoder_when_its_the_only_one(self):
+        with FakeInspect({}):
+            gstreamer._inspect_cache["vah264lpenc"] = self.element(
+                "/dev/dri/renderD128")
+            self.assertEqual(gstreamer.va_encoder_on("/dev/dri/renderD128"),
+                             "vah264lpenc")
+
+    def test_is_va_encoder(self):
+        for name in ("vah264enc", "vah264lpenc", "varenderD129h264enc"):
+            self.assertTrue(gstreamer.is_va_encoder(name), name)
+        for name in ("vaapih264enc", "nvh264enc", "vah265enc"):
+            self.assertFalse(gstreamer.is_va_encoder(name), name)
+
+
+class XdphPipelineTest(unittest.TestCase):
+    """The Hyprland-on-NVIDIA pipeline (xdph.build_pipeline)."""
+
+    ELEMENTS = {"pipewiresrc": (), "capssetter": ("caps",),
+                "nvh264enc": ("vbv-buffer-size", "zerolatency", "tune",
+                              "rc-lookahead", "repeat-sequence-header")}
+
+    def test_nvenc_gets_the_stream_fps_and_a_keyframe_vbv(self):
+        # xdph announces framerate=0/1 whatever the output's refresh
+        with FakeInspect(self.ELEMENTS):
+            description = " ".join(xdph.build_pipeline(42, 12000, 60, 7, fps=60))
+        self.assertIn("colorimetry=bt709 ! capssetter caps=video/x-raw,"
+                      "framerate=60/1 ! nvh264enc", description)
+        self.assertIn("vbv-buffer-size=1200", description)    # 100 ms
+
+    def test_without_capssetter_the_pipeline_is_unchanged(self):
+        with FakeInspect({k: v for k, v in self.ELEMENTS.items()
+                          if k != "capssetter"}):
+            description = " ".join(xdph.build_pipeline(42, 12000, 60, 7, fps=60))
+        self.assertIn("colorimetry=bt709 ! nvh264enc", description)
 
 
 class SpawnPipelineTest(unittest.TestCase):

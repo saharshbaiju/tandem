@@ -24,6 +24,12 @@ import java.io.OutputStream
  *           computer can size its monitor to it (linux/device_fit.py). Sent
  *           after pairing and when it changes; "now": true when the user
  *           turned the monitor (apply it at once). Older daemons ignore it.
+ *   "RATE"  JSON {"refresh":[Hz...],"decoder":[[W,H,fps]...],"sustained_fps":N}:
+ *           what this phone can show and decode, so the computer never streams
+ *           faster than that (linux/frame_rate.py). "decoder" and
+ *           "sustained_fps" are optional. Sent once the computer's settings
+ *           arrive and when any of it changes, see [FrameRates]. Older
+ *           daemons ignore it.
  *
  * Each call goes out in a single write so the bytes of two frames can never
  * interleave; [send] / [sendAll] are synchronized for the same reason.
@@ -60,5 +66,6 @@ class FrameWriter(private val out: OutputStream) {
         const val TYPE_KEYFRAME_REQUEST = "KEYQ"
         const val TYPE_PING = "PING"
         const val TYPE_SCREEN_SIZE = "SIZE"
+        const val TYPE_RATE = "RATE"
     }
 }

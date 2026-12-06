@@ -86,10 +86,20 @@ card1 / renderD128  →  AMD Radeon 890M (iGPU)
 ```
 
 wf-recorder can pass frames to the encoder without copying them (DMA-BUF) only
-when the encoder sits on the same GPU that Hyprland renders on. Across GPUs it
-logs `compositor running on different device, disabling DMA-BUF`, falls back to
-CPU copies in `bgra`, and VA-API then fails with `Unsupported format: bgra /
-Cannot create hw frames context`. Capture stops before the first frame.
+when the encoder sits on the same GPU that Hyprland renders on, and only when
+its `-d` is literally the compositor's render node path (a string compare in
+wf-recorder's `main.cpp`), so Tandem always passes the render node
+(`render_node_of`: `/dev/dri/card1` or a `/dev/dri/by-path/…` link becomes
+`/dev/dri/renderD128`). Across GPUs it logs `compositor running on different
+device, disabling DMA-BUF` and hands frames over in system memory (`bgra`),
+which VA-API needs uploaded with `hwupload`. wf-recorder 0.6 sets its
+filters' GPU (`hw_device_ctx`) only after `avfilter_graph_parse_ptr`, and
+FFmpeg 8.0 moved hwupload's device check into its init, which runs during
+that parse, so every system-memory → VA-API chain fails with `A hardware
+device reference is required to upload frames to` on FFmpeg 8 and newer
+(libavfilter 11+). On FFmpeg 7.1 and older the same chain works. VA-API on a
+GPU other than Hyprland's therefore runs through xdph + GStreamer
+(`XDPH_VA`, below), which uploads with `vapostproc`.
 
 Which GPU renders depends on the user's configuration: the first entry of
 `AQ_DRM_DEVICES` (Hyprland exports it to every child process), or the boot VGA
@@ -98,9 +108,24 @@ device when that variable is unset. At startup, `pick_encoder` in
 
 | Compositor GPU (kernel driver) | Encoder | Notes |
 | --- | --- | --- |
-| `nvidia` | xdph and GStreamer `nvh264enc` (zero copy, `backends/xdph.py`), then wf-recorder `h264_nvenc` with `preset=p1 tune=ull zerolatency=1 rc=cbr delay=0 forced-idr=1` | NVIDIA's VA driver (`nvidia-vaapi-driver`) only decodes. wf-recorder cannot pass GPU frames to NVENC (see below) |
-| `amdgpu`, `i915` or `xe` | `h264_vaapi` on that GPU's render node | `LIBVA_DRIVER_NAME` is forced to `radeonsi` or `iHD` (`i965` when iHD is not installed). With iHD, `i965` is tried next when it is installed, for GPUs older than iHD supports (Haswell, Ivy Bridge) |
-| Anything, when the above fails to start | `libx264` on the CPU (`preset=ultrafast tune=zerolatency`, one slice, `-x yuv420p`), then `libopenh264` | NVIDIA without NVENC, nouveau, virtual machines, VA drivers without H.264 encoding. Only the CPU encoders that `ffmpeg -encoders` lists are offered, so Fedora's and openSUSE's `ffmpeg-free` (no x264) gets OpenH264 |
+| `nvidia` | xdph and GStreamer `nvh264enc` (zero copy, `backends/xdph.py`), then wf-recorder `h264_nvenc` with `preset=p1 tune=ull zerolatency=1 rc=cbr delay=0 forced-idr=1`, then (hybrid laptop, `auto`) the AMD/Intel GPU's VA-API through xdph + GStreamer (`XDPH_VA`) | NVIDIA's VA driver (`nvidia-vaapi-driver`) only decodes. wf-recorder cannot pass GPU frames to NVENC (see below). The iGPU's VA-API is a hardware fallback before the CPU |
+| `amdgpu`, `i915` or `xe` | `h264_vaapi` through wf-recorder on that GPU's render node (zero copy), then the same GPU's VA-API through xdph + GStreamer (`XDPH_VA`) | `LIBVA_DRIVER_NAME` is forced to `radeonsi` or `iHD` (`i965` when iHD is not installed). With iHD, `i965` is tried next when it is installed, for GPUs older than iHD supports (Haswell, Ivy Bridge) |
+| `h264_vaapi` chosen, on a GPU other than the compositor's | `XDPH_VA` on that GPU, then (FFmpeg 7.1 or older only) wf-recorder `h264_vaapi` with `hwupload`, then NVENC when Hyprland renders on NVIDIA | Logged once: `VA-API on … isn't the GPU Hyprland renders on (…); … so VA-API runs through xdph + GStreamer`. A `--device` without VA-API encode (the NVIDIA node) moves to the first AMD/Intel node (`va_encode_nodes`) |
+| Anything, when the above fails to start | `libx264` on the CPU (`preset=ultrafast tune=zerolatency`, one slice, `-x yuv420p`), then `libopenh264` | NVIDIA without NVENC, nouveau, virtual machines, VA drivers without H.264 encoding. Only the CPU encoders that `ffmpeg -encoders` lists are offered (also in the TUI's Configure → Encoder, `encoder_choices`), so Fedora's and openSUSE's `ffmpeg-free` (no x264) gets OpenH264, and an ffmpeg without OpenH264 (Arch, many others) doesn't offer it. Asking for a missing one logs `this ffmpeg has no libopenh264 …` |
+
+`XDPH_VA` opens an xdph screencast of EXT like the NVENC path and runs the
+pipeline GNOME and KDE use (`gstreamer.build_pipeline`) with the VA element on
+that render node (`gstreamer.va_encoder_on`: GStreamer names the first VA GPU's
+element `vah264enc` and later ones `varenderD129h264enc`; the one whose
+read-only `device-path` is the node is chosen). xdph delivers system-memory
+BGRA there, so Hyprland pays the same readback as wf-recorder's NVENC path,
+and `vapostproc` uploads and converts on the iGPU. Measured on this machine
+(Hyprland on the RTX 4060, encode on the Radeon 890M, 2772×1280 at 30 fps,
+20 Mbit/s): level 5.0, keyframes 225-290 KB, average frame 80.5 KB (median
+83.3 KB = 20 Mbit/s ÷ 30). Not offered: `h264_amf` (needs AMD's proprietary
+`libamfrt64.so.1`, absent with Mesa), `h264_vulkan` (wf-recorder creates only a
+VA-API device: `Failed to configure graph filter: Function not implemented`)
+and `h264_qsv` (no device path in wf-recorder).
 
 Each candidate gets 4 s to produce its first byte. A working encoder needs
 about 0.1 s. An encoder that cannot start either makes wf-recorder exit, or
@@ -174,7 +199,7 @@ xdph ScreenCast session (EXT-1)  ->  PipeWire node, DMA-BUF in NVIDIA's tiled la
   never reuses the path of the session it just closed.
 - If xdph is not running, a GStreamer element is missing, or the pipeline
   produces nothing for 4 s, the backend falls back to wf-recorder NVENC, then
-  x264. The TUI's Dependencies screen lists these pieces as optional on NVIDIA
+  (on a hybrid laptop) the iGPU's VA-API through xdph + GStreamer, then x264. The TUI's Dependencies screen lists these pieces as optional on NVIDIA
   machines.
 
 Measured on a laptop with an RTX 4060 running Hyprland 0.56, at 2400x1080 and
@@ -554,7 +579,136 @@ they talk through is new too, and all three are pointed at it. Before 0.9.3
 only touch was, so on KDE and GNOME typing and pointer mode stopped working
 once the phone turned the monitor to portrait.
 
-Each backend's `resize(width, height)` does the actual work:
+Each backend's `resize(width, height)` does the actual work (see *Resizing,
+per backend* after the next section). The same restart also applies a new
+frame rate, described next.
+
+### Frame-rate agreement (`frame_rate.py`)
+
+The FPS set in Configure (`tandemd --fps`) is a ceiling. Each phone says what
+it can actually use, and the stream runs at the highest rate every connected
+phone can take. A too-high FPS setting used to be a source of delay:
+
+- **Faster than the phone decodes.** At 120 fps on 2772x1280 a mid-range
+  decoder falls behind. Frames queue in its input buffers (4-8 of them, each
+  one more frame of delay on the screen), then the queue in front of it
+  passes 250 ms and the app skips ahead, every few seconds.
+- **Faster than the display shows.** Frames beyond the panel's refresh rate
+  are never seen. They cost bandwidth and decoding, and at a fixed bitrate
+  every shown frame gets fewer bits (blurrier).
+- **GNOME and KDE sending more frames than the stream's rate.** Mutter and
+  KWin send frames at their own rate (KWin's virtual output runs at 60 Hz)
+  while the encoder budgets bitrate/fps per frame. A 30 fps stream fed 60
+  frames a second sent twice the chosen bitrate, which backed the link up
+  until the daemon dropped video and resynced. The capture is now capped too
+  (below).
+
+**The report.** Once the first `ASX1` has arrived, the app sends `RATE`:
+
+```
+{"refresh": [60.0, 90.0, 120.0],
+ "decoder": [[2772, 1280, 120], [2400, 1080, 144]],
+ "sustained_fps": 45}
+```
+
+- `refresh` is every refresh rate the display offers at its current
+  resolution (`Display.supportedModes`). It is read again at every layout
+  change, so a foldable moving to its other panel reports that panel's rates.
+- `decoder` is, for the stream's size and the phone's own screen size (where
+  a fitted monitor is about to go), the fastest of 240, 165, 144, 120, 90,
+  75, 60, 50, 48, 45, 40 and 30 fps that a hardware H.264 decoder keeps up
+  with by its performance points (`VideoCapabilities.supportedPerformancePoints`,
+  Android 10+). A point that fits the size is judged by its macroblock
+  throughput (`FrameRates.maxDecodable`): a phone listing 1920x1080@60 and
+  3840x2160@30 claims 90 fps at 2400x1080, from the 4K point's 972,000
+  macroblocks a second. Asking `PerformancePoint.covers` at the stream's size
+  and rate would have said 30, because covers also wants the point's own
+  frame rate to reach the asked one. Advertised frame-rate ranges are not
+  used: hardware decoders under-report them. Omitted on Android 9 and older,
+  or when no listed point fits the size.
+- `sustained_fps` is only sent after the app measured its decoder falling
+  behind (see *Decode load* in [`ANDROID.md`](./ANDROID.md)).
+
+The app sends it again when any of these change (a new stream size, other
+refresh rates, a new measurement). The daemon validates it (`parse_rates`: at most 16 rates and 32
+triples, 1-1000 Hz, sizes up to 16384, booleans and odd entries skipped) and
+keeps it on the phone's `Client`.
+
+**The rule** (`phone_limit`, `effective_fps`):
+
+1. Start from the configured rate. Phones can only lower it.
+2. The display: at most its fastest refresh rate, rounded (a 59.94 Hz panel
+   takes 60), never below 15 fps: no panel used as a monitor is slower, so a
+   lower rate is a broken or hostile report.
+3. The decoder's claim: the fastest rate among the triples at least as big as
+   the stream in 16x16 macroblocks (either way round). A claim is never
+   applied below 30 fps: performance points are conservative, and the
+   measured rate backs them up.
+4. The measured `sustained_fps`, never below 15.
+5. With several phones the slowest one decides. Phones that send no `RATE`
+   (older apps) limit nothing.
+
+The rate is deliberately not lowered further for even pacing: 60 fps on a
+90 Hz-only panel is shown 1-2-1-2 vsyncs, but 45 fps would add 5.5 ms to every
+frame, and delay is what this is about. The app picks a display mode that is a
+whole multiple of the rate when the panel has one (stage 4).
+
+Examples, with Configure at 60 unless noted:
+
+| Phone | Rate |
+| --- | --- |
+| 60/120 Hz panel, decoder covers the size at 120 | 60 |
+| 90 Hz-only panel | 60 (not 45) |
+| Configure at 120, 60/90 Hz panel | 90 (`display`) |
+| Configure at 120, decoder covers 2772x1280 only at 60 | 60 (`decoder`) |
+| Decoder measured keeping up with 40 | 40 (`decoder lag`) |
+| Two phones, one 50 Hz-only | 50 for both |
+
+**Applying it.** A `RATE` report, a phone connecting, or a phone that sent a
+report leaving while others stay, calls `DeviceFit.on_rate()`. The check on
+connect is for older apps, which never send `RATE`: without it a rate held
+down by a phone that has left would hold for them too. That settles like a `SIZE` (0.6 s)
+and asks for a restart only if `agreed_fps()` differs from the rate in use.
+`DeviceFit` coordinates both: when the first report falls due it takes every
+pending one with it, so the `SIZE` and `RATE` sent together after pairing
+cost one encoder restart. With the encoder stopped, `apply_stream_changes()`
+works out the rate for the size the monitor is about to have, sets
+`args.fps`, resizes the monitor if `SIZE` asked for it, or else calls the
+backend's `set_refresh()`. Then it logs `stream fps is now 45 (max 60;
+192.168.1.5's decoder kept up with 45 fps)` (or `stream fps is now 60 (the
+maximum)`), which the TUI shows, and sends every phone a fresh `ASX1`.
+Everything that depends on the rate reads `args.fps` when the encoder starts:
+
+| Backend | What follows the new rate |
+| --- | --- |
+| Hyprland | `set_refresh()` gives the headless output the mode `WxH@fps`: Hyprland renders it at that refresh rate, so that is the capture rate. A resize in the same restart puts the new rate in its mode, so it is one mode change. wf-recorder's `-B`, the `settb=1/fps` time base, x264's VBV and threads, the GOP and the xdph pipelines all read `args.fps` |
+| GNOME, KDE | The capture caps carry `max-framerate=fps/1` below 60 fps (`gstreamer.capture_caps`), which PipeWire passes to Mutter or KWin as the stream's maxFramerate, and both send no more often than that. At 60 and above it is left out: compositors offer at least 60, and a cap above what one offers would fail to negotiate. It is part of the first, pinned attempt only, so the retry without the BT.709 colour setting (*Colour: BT.709, limited range*) drops it as well if a compositor refuses it; that log line then says *with the BT.709 colour setting and the frame-rate cap*. The encoder's rate (`fixed_rate`), VBV and GOP follow `args.fps` |
+
+When the last phone leaves, the rate stays: nobody is watching, and the same
+phone reconnecting finds the stream already right (its `RATE` arrives within
+the settle time, so the check on connect restarts nothing). A new phone that
+limits less, or an older app that sends no report, raises it again, never
+above the configured rate.
+
+GNOME and KDE cap the configured rate itself at 60 (`backend.max_fps`,
+`gstreamer.VIRTUAL_MONITOR_FPS`, applied by `tandemd.cap_to_capture_rate`
+at start): their virtual monitors send at most 60 frames a second, and an
+encoder labelled 120 fps (`fixed_rate`) but fed 60 would spend half the
+chosen bitrate. The log says `stream fps is now 60 (max 120; the kde virtual
+monitor sends at most 60 frames a second)`, which the TUI shows. The rate is not saved
+across daemon starts; a measured limit is remembered by the app instead (per
+stream size, for 10 minutes).
+
+The phone follows the rate too: `fps` in `ASX1` is the rate in use, so the
+app's display-mode choice and the decoder's `KEY_OPERATING_RATE` follow it
+(older apps included). The app re-creates its decoder at the next keyframe
+when `fps` changes; the encoder restart sends one.
+
+**Not verified on real hardware yet:** that Mutter and KWin throttle to the
+negotiated maxFramerate (both implement it; this was developed on Hyprland),
+and the decode-load measurement on a phone that really falls behind.
+
+#### Resizing, per backend
 
 | Backend | How it resizes | Windows on the monitor | Touch, keyboard, pointer |
 | --- | --- | --- | --- |
@@ -576,18 +730,21 @@ or `h264_nvenc`, whichever matches the compositor's GPU (section 3):
 
 ```bash
 LIBVA_DRIVER_NAME=radeonsi wf-recorder -o EXT-1 -c h264_vaapi -d /dev/dri/renderD128 \
-    -p g=60 -p bf=0 -p b=12000000 -p maxrate=12000000 -p bufsize=400000 \
+    -F "scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv,settb=1/60,setpts='if(isnan(PREV_OUTPTS),PTS,max(PTS,PREV_OUTPTS+1))'" \
+    -p colorspace=bt709 -p color_primaries=bt709 -p color_trc=bt709 -p color_range=tv \
+    -p g=60 -p bf=0 -p b=12000000 -p maxrate=12000000 -p bufsize=3000000 \
     -p rc_mode=CBR -p async_depth=1 -B 60 --muxer=h264 -f /dev/stdout
 # compositor on NVIDIA (zero-copy; <node> comes from the xdph session):
 gst-launch-1.0 -q pipewiresrc path=<node> do-timestamp=true keepalive-time=1000 ! 'video/x-raw(memory:DMABuf)' \
     ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream \
-    ! glupload ! glcolorconvert ! 'video/x-raw(memory:GLMemory),format=NV12' \
+    ! glupload ! glcolorconvert ! 'video/x-raw(memory:GLMemory),format=NV12,colorimetry=bt709' \
+    ! capssetter caps=video/x-raw,framerate=60/1 \
     ! nvh264enc rc-mode=cbr bitrate=12000 gop-size=60 bframes=0 zerolatency=true rc-lookahead=0 \
-        vbv-buffer-size=400 repeat-sequence-header=true preset=p1 tune=ultra-low-latency \
+        vbv-buffer-size=3000 repeat-sequence-header=true preset=p1 tune=ultra-low-latency \
     ! h264parse config-interval=-1 ! 'video/x-h264,stream-format=byte-stream,alignment=au' ! fdsink sync=false
 # compositor on NVIDIA, fallback (costs Hyprland a readback per frame):
-wf-recorder -o EXT-1 -c h264_nvenc -p g=60 -p bf=0 -p b=12000000 -p maxrate=12000000 \
-    -p bufsize=400000 -p preset=p1 -p tune=ull -p zerolatency=1 -p rc=cbr -p delay=0 \
+wf-recorder -o EXT-1 -c h264_nvenc -F "settb=1/60,setpts='…'" -p g=60 -p bf=0 -p b=12000000 -p maxrate=12000000 \
+    -p bufsize=3000000 -p preset=p1 -p tune=ull -p zerolatency=1 -p rc=cbr -p delay=0 \
     -p forced-idr=1 -B 60 --muxer=h264 -f /dev/stdout
 ```
 
@@ -597,26 +754,61 @@ The numbers are for 12 Mbit/s at 60 fps. Details that matter:
   newest frame until the next one arrives and, after an idle gap, emits
   `idle seconds × fps` duplicates, keyframes included, in one burst. That was
   the "freezes when I drag a window onto it" bug. Capture stays damage-driven
-  (a variable frame rate). `-B <fps>` only tells the encoder's rate control the
-  expected rate, and is passed only when this wf-recorder supports
-  `--buffrate`.
+  (a variable frame rate). `-B <fps>` only labels wf-recorder's own input
+  (`frame_rate=` on its buffer source) and never reaches the encoder; it is
+  passed only when this wf-recorder supports `--buffrate`.
+- **The encoder's frame rate comes from the `-F` filter.** wf-recorder (0.6.0
+  and master) opens every encoder with `time_base = 1/1000000` and
+  `framerate = {1,0}` (invalid). libx264, `vaapi_encode` and libopenh264 then
+  take the rate from the time base, and believed the stream was 1,000,000 fps.
+  No `-p` option can set it (`AVCodecContext` has no framerate AVOption). But
+  wf-recorder copies the filter graph's output time base into the encoder, so
+  every wf-recorder command ends its `-F` with `encoder_timebase_filter(fps)`:
+  `settb=1/<fps>,setpts='if(isnan(PREV_OUTPTS),PTS,max(PTS,PREV_OUTPTS+1))'`.
+  `settb` alone let two frames of one tick share a timestamp, and the muxer
+  dropped one (`non monotonically increasing dts … 963000 >= 963000`), losing
+  a reference frame; `setpts` moves such a frame one tick on. Both filters
+  take any frame format, VA-API surfaces included (checked with ffmpeg and
+  `scale_vaapi,settb,setpts` into `h264_vaapi`). Because any `-F` replaces
+  wf-recorder's own default filter, VA-API without the BT.709 filter gets
+  wf-recorder's default written out (`scale_vaapi=format=nv12:out_range=full`,
+  `WF_VAAPI_FILTER`), prefixed with `hwupload,` when its GPU isn't the
+  compositor's. Measured on EXT-1, 2772×1280, 20 Mbit/s, 30 fps, a terminal
+  scrolling on it:
+
+  | wf-recorder encoder | Before | After |
+  | --- | --- | --- |
+  | `libx264` | level 6.2 (`MB rate (13920000000) > level limit`), keyframes 263 KB then 10.5 KB each, 0.21 Mbit/s | level 5.0, keyframes 256-286 KB, 2.87 Mbit/s and no muxer errors over 20 s (the bitrate follows the load: a separate 10 s run of the plain-colour retry reached 10.3 Mbit/s) |
+  | `h264_vaapi` (radeonsi, libavcodec harness set up like wf-recorder) | 1.17 Mbit/s, keyframes 9-11 KB | 20.7 Mbit/s, keyframes 66-107 KB |
+  | `h264_nvenc` | 10.2 Mbit/s, average frame 83.5 KB | 10.6 Mbit/s, average frame 84.8 KB (NVENC ignores the time base) |
+
+  A phone that joined at one of the starved keyframes (GOP replay) showed flat
+  grey with the cursor; otherwise the picture was very blurry. That was the
+  "only NVENC works" report.
 - **GOP of about 1 s.** The keyframe interval is `max(--gop, fps)` frames
   (`keyframe_interval`). Capture is damage-driven, so a short frame-based GOP
   meant 2 to 4 keyframe bursts per second of motion. Recovery does not need
   them: a phone that loses a frame asks for one (`KEYQ`, stage 3) and gets the
   cached GOP replayed.
-- **A 2-frame rate-control buffer** (`VBV_FRAMES = 2`) on every encoder:
-  `maxrate` equals the bitrate and `bufsize` holds two frames' worth. A 1 s
-  buffer let keyframes grow to several hundred KB and stall the link for the
-  frames behind them. Trade-off: right after a keyframe the picture is softer
-  for a moment and sharpens over the next frames. The bitrate is passed in bits
-  per second. **x264 gets at least 250 ms** (`gstreamer.X264_MIN_VBV_MS`, the
-  same on GNOME and KDE): with two frames, a full 2772×1280 desktop keyframe
-  came out at QP ~40 (SSIM 0.959 against the screen), and on a still screen
-  every frame after it is a skip, so that soft picture stayed until something
-  moved. 250 ms brings it to 0.993 (QP 26); 400 ms would be 0.998 but makes
-  the once-a-second keyframe burst large for Wi-Fi. Only the keyframe uses the
-  extra room, and hardware encoders keep two frames.
+- **A small rate-control buffer**: `maxrate` equals the bitrate and `bufsize`
+  is two frames' worth (`VBV_FRAMES = 2`), but **at least 250 ms** for every
+  encoder except OpenH264 (`gstreamer.KEYFRAME_MIN_VBV_MS`, the same on GNOME
+  and KDE). A 1 s buffer let keyframes grow to several hundred KB and stall the
+  link for the frames behind them. With only two frames, a full 2772×1280
+  desktop keyframe came out at QP ~40 on x264 (SSIM 0.959 against the
+  screen), and on a still screen every frame after it is a skip, so that soft
+  picture stayed until something moved. 250 ms brings it to 0.993 (QP 26);
+  400 ms would be 0.998 but makes the once-a-second keyframe burst large for
+  Wi-Fi. NVENC behaved the same way (keyframe SSIM 0.94 with two frames at
+  60 fps, 0.968 with 83 ms, 0.984-0.996 with 250 ms, average bitrate not
+  higher), so VA-API gets the same floor. NVENC gets a smaller one, 100 ms
+  (`gstreamer.NVENC_MIN_VBV_MS`): it is the path that already looked right
+  with two frames, and with 250 ms its keyframes grew from about 100-145 KB to
+  203-412 KB at 20 Mbit/s, a burst of about 80 ms on a 40 Mbit/s Wi-Fi link
+  every GOP where it was about 30 ms. 100 ms keeps most of the sharpness for a
+  burst at most 1.5 times the old one at 30 fps (not yet measured on a phone).
+  Only the keyframe uses the extra room. The bitrate is passed in bits per
+  second.
 - **libx264** gets `x264-params=sliced-threads=0:slices=1`, because
   `tune=zerolatency` turns on sliced threads, one slice per thread, and strict
   phone decoders take those NALs for separate frames. It runs `threads=1` up to
@@ -675,7 +867,8 @@ it doesn't wake the NVIDIA one. Before 0.9.3 NVENC wasn't offered on GNOME and
 KDE at all, so NVIDIA machines encoded on the CPU there.
 
 `nvh264enc` gets `preset=p1 tune=ultra-low-latency rc-mode=cbr bframes=0
-zerolatency=true rc-lookahead=0` and the 2-frame `vbv-buffer-size`. Where
+zerolatency=true rc-lookahead=0` and a `vbv-buffer-size` of two frames but at
+least 100 ms (`keyframe_vbv_kbits` with `NVENC_MIN_VBV_MS`). Where
 nvcodec has `cudaupload` and `cudaconvert`, the colour conversion runs on the
 GPU too (`cudaupload ! cudaconvert ! video/x-raw(memory:CUDAMemory),format=NV12`);
 otherwise `videoconvert` does it on the CPU.
@@ -756,11 +949,12 @@ Every encoder is configured the same way, for the same reasons:
 | Setting | Reason |
 | --- | --- |
 | No B-frames | B-frames need future frames, which adds reorder delay |
-| A keyframe every `max(gop, fps)` frames, about 1 s (Hyprland and xdph), or every `gop` frames (GNOME, KDE) | Fast joins. A lost frame is recovered by `KEYQ` and GOP replay, not by frequent keyframes |
+| A keyframe every `max(gop, fps)` frames, about 1 s, on every backend (`gstreamer.keyframe_interval`; GNOME and KDE used `gop` frames, 0.5 s at the defaults, before 0.9.3) | Fast joins. A lost frame is recovered by `KEYQ` and GOP replay, not by frequent keyframes |
 | CBR at the quality preset's bitrate | No bitrate spikes that stall the link |
-| A rate-control buffer of 2 frames (`cpb-size` on `vah264enc`/`vah264lpenc`, `cpb-length` on `vaapih264enc`, `vbv-buffer-size` on `nvh264enc`); `x264enc` uses `vbv-buf-capacity` with a minimum of 250 ms (`X264_MIN_VBV_MS`). Each property is set only if the element has it | Encoders defaulted to 0.6 to 1.5 s, allowing large keyframe bursts. The x264 minimum avoids excessive keyframe quantization at high frame rates, at the cost of allowing larger bursts. The VBV setting is a rate-control budget, not measured end-to-end latency. `openh264enc` has no such property |
+| A rate-control buffer of 2 frames, at least 250 ms (`KEYFRAME_MIN_VBV_MS`): `cpb-length` on `vaapih264enc`, `vbv-buf-capacity` on `x264enc`; at least 100 ms (`NVENC_MIN_VBV_MS`) as `vbv-buffer-size` on `nvh264enc`, for a shorter keyframe burst on the path that already looked right. `vah264enc`/`vah264lpenc` get `cpb-size` of at least 500 ms (`va_cpb_kbits`), and `target-percentage=100` when they fall back to VBR. Each property is set only if the element has it | Encoders defaulted to 0.6 to 1.5 s, allowing large keyframe bursts; 250 ms keeps keyframes sharp (x264 SSIM 0.959 → 0.993, NVENC 0.94 → 0.99). The VA elements refuse a CPB under half a second of their peak bitrate (`Too small cpb_size`, GStreamer's own check, so every VA driver) and silently used their 2 s default instead (3 s in VBR, whose peak is bitrate × 100 / target-percentage, default 66): measured at 20 Mbit/s, 1333, 667 and 9999 kbit became 40000, 10000 was kept. The VBV setting is a rate-control budget, not measured end-to-end latency. `openh264enc` has no such property |
 | One slice per frame (`sliced-threads=false` for x264) | The phone's hardware decoder wants one complete access unit per input buffer |
-| No frame held inside x264: `threads=1`, and `capssetter caps=video/x-raw,framerate=<fps>/1` in front of `x264enc` (when gst-plugins-good has it) | GNOME and KWin send a frame only when something changes, so a frame the encoder holds back appears only with the next change. A click's result could show up seconds late (issue #6). Each x264 frame thread past the first holds one frame (the old `threads=2` held two with the variable rate below), and the `framerate=0/1` that a damage-driven PipeWire stream announces makes x264 hold one more. x264 encodes at a constant rate anyway (`tune=zerolatency` sets force-cfr), so only the caps label changes. One core of ultrafast keeps up with 1080p60; a slower CPU drops frames at the leaky queue instead of falling behind |
+| The nominal frame rate in front of every encoder: `capssetter caps=video/x-raw,framerate=<fps>/1` (`fixed_rate`, when gst-plugins-good has it), on GNOME, KDE and both xdph paths | PipeWire's damage-driven streams announce `framerate=0/1` (xdph: `0/1` with `max-framerate=60/1` whatever the output's refresh), and each encoder budgets bitrate ÷ rate per frame. `vah264enc` logs `Unknown framerate, just set to 30 fps` and `nvh264enc` assumes 30 too, so at 60 fps they sent twice the chosen bitrate (8 Mbit/s target on noise: VA 16.4 vs 8.4, NVENC 16.6 vs 8.4), 4× at 120, which can back up Wi-Fi; at 30 fps on xdph NVENC budgeted for 60 and sent half (average frame 39 KB → 83 KB at 20 Mbit/s after the fix). `openh264enc` with the fixed rate runs `usage-type=camera` (still SSIM 0.988 vs 0.975 in screen mode, scrolling 0.994 vs 0.986, and it kept up where screen mode dropped frames); camera mode fails on `0/1` (`Openh264 returned 3`), so without capssetter it stays in screen mode. capssetter only relabels: memory features (VAMemory, CUDAMemory, GLMemory, DMABuf) are kept and frames pass the moment they arrive (VA 11.3 vs 11.2 ms, NVENC 3.8 vs 3.7 ms encode latency) |
+| No frame held inside x264: `threads=1`, and the fixed rate above | GNOME and KWin send a frame only when something changes, so a frame the encoder holds back appears only with the next change. A click's result could show up seconds late (issue #6). Each x264 frame thread past the first holds one frame (the old `threads=2` held two with the variable rate above), and the `framerate=0/1` that a damage-driven PipeWire stream announces makes x264 hold one more. x264 encodes at a constant rate anyway (`tune=zerolatency` sets force-cfr), so only the caps label changes. One core of ultrafast keeps up with 1080p60; a slower CPU drops frames at the leaky queue instead of falling behind |
 | Raw Annex-B, no container | The decoder reads it directly |
 | `keepalive-time=1000` (GNOME, KDE) | These compositors only send frames when something changes, so the last frame is resent every second. KWin 6.7 with PipeWire 1.4 ignores it, and an idle phone monitor there gets almost no frames; the GOP replay still gives a joining phone the picture |
 
@@ -792,6 +986,7 @@ How each encoder path gets there:
 | --- | --- | --- |
 | GStreamer (GNOME, KDE): `vah264enc`, `vah264lpenc`, `vaapih264enc`, `nvh264enc`, `x264enc`, `openh264enc` | The raw caps before the encoder get `colorimetry=bt709` (`colour.gst_caps`), for example `video/x-raw,format=NV12,colorimetry=bt709`, so `videoconvert` or `vapostproc` converts with it | The encoder writes the caps' colorimetry into the stream (openh264 can't; the app's decoder keys cover it) |
 | xdph + `nvh264enc` (Hyprland on NVIDIA) | `glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12,colorimetry=bt709` | As above |
+| xdph + `vah264enc` (Hyprland, VA-API on another GPU) | The GNOME/KDE chain: `vapostproc ! video/x-raw(memory:VAMemory),format=NV12,colorimetry=bt709` | As above |
 | wf-recorder + `h264_vaapi` / `hevc_vaapi` | `-F scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv`, on the GPU | `-p colorspace=bt709 -p color_primaries=bt709 -p color_trc=bt709 -p color_range=tv` |
 | wf-recorder + `h264_nvenc` | NVENC takes RGB and converts by itself, following the codec options; no filter | The same four `-p` options |
 | wf-recorder + `libx264`, `libopenh264` | `-F scale=out_color_matrix=bt709:out_range=tv,format=yuv420p` (swscale, then 4:2:0) | The same four `-p` options |
@@ -801,7 +996,9 @@ Filter options are only used where the installed ffmpeg has them:
 per filter (wf-recorder links the same libavfilter as the ffmpeg binary) and
 looks for `out_color_matrix` and `out_range`. If `scale_vaapi` lacks them, or
 `scale` is known and lacks them, wf-recorder gets no colour arguments at all
-for that encoder, rather than a label that doesn't match the conversion. With
+for that encoder, rather than a label that doesn't match the conversion (VA-API
+then gets wf-recorder's own `scale_vaapi=format=nv12:out_range=full`, unlabelled;
+`hyprland.wf_recorder_filters` decides both). With
 no ffmpeg binary to ask, the `scale` filter is assumed to have both (swscale has
 had them for a decade).
 
@@ -817,7 +1014,9 @@ moves on to the next encoder:
   `QUICK_EXIT` after a start with colour is added to `plain_colour` instead of
   `failed`, and the next start runs it without the colour caps. Only a failure
   without them marks it failed. The log says *encoder X failed right after
-  starting with the BT.709 colour setting; retrying it without*.
+  starting with the BT.709 colour setting; retrying it without* (*… and the
+  frame-rate cap; …* below 60 fps, when the first attempt also capped the
+  capture rate; see *Frame-rate agreement*).
 
 ### Stage 2: NAL parsing and broadcast (`tandemd.py`)
 
@@ -898,7 +1097,7 @@ big-endian length, and a body:
 | Type | Direction | Body | When |
 | --- | --- | --- | --- |
 | `NALU` | PC to phone | One Annex-B NAL, start code included, passed straight to the decoder | Video |
-| `ASX1` | PC to phone | JSON settings: `side width height fps scale quality bitrate codec gop host backend fit`. `fit` is true when the monitor follows the phone's screen (*Fit to device*), so the app may offer to turn it to portrait | On connect, and after any live config change |
+| `ASX1` | PC to phone | JSON settings: `side width height fps fps_max fps_reason scale quality bitrate codec gop host backend fit`. `fit` is true when the monitor follows the phone's screen (*Fit to device*), so the app may offer to turn it to portrait. `fps` is the frame rate in use, `fps_max` the one set in Configure, and `fps_reason` (`""`, `display`, `decoder` or `decoder lag`) why the phones agreed on less (see *Frame-rate agreement* in stage 0) | On connect, and after any live config change, resize or frame-rate change |
 | `PING` | Both | Empty | After 1 s with nothing else to send. Phone to PC only from current apps |
 | `HELO` `CHAL` `AUTH` `OKAY` `DENY` | Both | The pairing handshake ([`SECURITY.md`](./SECURITY.md) §3) | Once, before anything else. A `DENY` can also come before `OKAY` when the computer is full or the phone is locked out |
 | `INPT` | PC to phone | JSON `{"touch": true\|false, "reason": "<why not>", "keys": true\|false, "pointer": true\|false}`: may the phone send touches (and if not, why), can it type, and does it get pointer mode | Right after the phone is admitted |
@@ -907,10 +1106,13 @@ big-endian length, and a body:
 | `PNTR` | Phone to PC | 10 bytes: `action u8, button u8, x u16, y u16, dx i16, dy i16` (big-endian, `>BBHHhh`). Action 0 move, 1 button down, 2 button up, 3 scroll; button 1 left, 2 right, 3 middle; x/y as in `TUCH`; dx/dy in 1/120 of a wheel notch, positive right / down | Pointer mode, only after `INPT` said `"pointer": true` (stage 5c) |
 | `KEYQ` | Phone to PC | Empty | The phone's decoder needs a fresh keyframe (see *Keyframe requests and resync* below) |
 | `SIZE` | Phone to PC | JSON `{"width": W, "height": H}`: the app's screen in pixels, as held, plus `"now": true` when the user turned the monitor (apply it without the settle wait) | Right after pairing, whenever it changes, and on a turn to or from portrait (see *Fit to device* in stage 0) |
+| `RATE` | Phone to PC | JSON `{"refresh": [Hz, ...], "decoder": [[W, H, fps], ...], "sustained_fps": N}`: the display's refresh rates at its resolution, the fastest rate the hardware decoder claims at each size (optional), and a rate the decoder was measured to keep up with (optional, only after it fell behind) | Once the first `ASX1` arrived, and again when any of it changes (see *Frame-rate agreement* in stage 0) |
 
 After the handshake, both ends ignore unknown message types, so new types can be
 added without breaking older peers. An older daemon ignores `KEYQ`, `SIZE`,
-`KEYS`, `PNTR` and the phone's `PING`, and an older app never sends them. An
+`RATE`, `KEYS`, `PNTR` and the phone's `PING`, and an older app never sends
+them; an older app ignores `fps_max` and `fps_reason` and follows `fps`, which
+is the rate in use. An
 older daemon's `INPT` has no `keys` or `pointer`, which the app reads as false,
 so it never sends `KEYS` or `PNTR` there. An older daemon ignores `now` and
 applies the size after the settle wait; an older app ignores `fit`. The daemon refuses
@@ -1057,7 +1259,10 @@ The phone feeds whole access units to the hardware `MediaCodec` decoder and
 renders every frame as it arrives. Reading the socket, decoding and sending run
 on separate threads, so a busy decoder never stops the phone from reading, and
 a stale backlog is skipped instead of decoded late. When the decoder needs a
-keyframe, the phone sends `KEYQ` (stage 3). See [`ANDROID.md`](./ANDROID.md).
+keyframe, the phone sends `KEYQ` (stage 3). It reports what its display and
+decoder can take in `RATE`, and asks for a lower rate when its decoder keeps
+falling behind (*Frame-rate agreement*, stage 0). See
+[`ANDROID.md`](./ANDROID.md).
 
 ### Stage 5: touch input (phone to PC)
 

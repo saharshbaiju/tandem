@@ -213,6 +213,33 @@ the Wi-Fi roams, or a setting changes, the app shows *Reconnecting…* over the 
 frame and resumes by itself. The reliability rules, and the failures they prevent,
 are listed in [`ARCHITECTURE.md` §7](ARCHITECTURE.md#7-failure-modes-and-the-rules-that-prevent-them).
 
+### Why the frame rate follows the phone
+
+The FPS you set is the most Tandem streams, not a fixed rate. Right after it
+connects, the app tells the computer the refresh rates its display offers and
+how fast its hardware decoder can go at the stream's size (`RATE`). The stream
+then runs at the highest rate every connected phone can use: never faster than
+the phone's display shows (those frames would never be seen, and each one
+leaves fewer bits for the rest), and never faster than its decoder keeps up
+with (frames waiting inside a decoder are delay on the screen). If a decoder
+still falls behind again and again, the app measures the rate it manages and
+asks for that. Only a phone that needs less lowers the rate. It goes back up
+when that phone leaves while others stay connected; when it was the last one,
+the rate is kept until the next phone connects (the same phone reconnecting
+then needs no restart), and is set again for that phone. Older apps that don't
+report get the rate you set.
+A change costs one encoder restart (a fraction of a second), combined with
+*Fit to device*'s resize when both happen together.
+
+On GNOME and KDE the capture is also capped to the rate below 60 fps, so the
+compositor should no longer send 60 frames a second into a 30 fps stream (twice
+the bitrate, which used to back the link up). Both compositors implement the
+cap, but this has not been checked on a real GNOME or KDE session yet. Their
+virtual monitors send at most 60 frames a second, so there a Max FPS above 60
+streams at 60 (the live view says *60 (max 120: the kde virtual monitor sends
+at most 60 frames a second)*). Details are in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#frame-rate-agreement-frame_ratepy).
+
 ## The terminal UI
 
 ```bash
@@ -222,15 +249,20 @@ tandem
 - **Start Tandem** launches the daemon and opens the live view. It shows the status,
   the pairing **QR code**, the plain addresses, the touch status, which encoder
   is running (for example `vah264enc on the GPU` or `x264enc on the CPU`) and the
-  daemon log.
+  daemon log. The **Monitor** row shows the frame rate in use: `@60`, or, when a
+  phone lowered it, the rate, the maximum and why, for example
+  `2772x1280 (fit to device)@45 (max 60: 192.168.1.5's decoder kept up with 45 fps)`.
   `q` returns to the menu and keeps the stream running. `d` disconnects and removes
   the monitor. The whole daemon log is also saved to
   `~/.local/state/tandem/tandemd.log` (the previous session's in `tandemd.log.1`);
   attach it when you report a bug. `tandem --version` prints the version.
 - **Configure** sets the desktop backend (auto, hyprland, gnome or kde), the screen
   **side** (left, right, up or down), the **resolution** (*Fit to device*, the
-  default, or a fixed size), the **FPS**, the desktop **scale**, the **quality** (bitrate),
-  the **encoder** (auto, or one to try first, with a fallback if it can't start),
+  default, or a fixed size), the **Max FPS** (the most frames per second; a phone
+  whose display or decoder can't use that many lowers it while it is connected,
+  see *Why the frame rate follows the phone*), the desktop **scale**, the **quality** (bitrate),
+  the **encoder** (auto, or one to try first, with a fallback if it can't start;
+  on Hyprland OpenH264 is listed only when your ffmpeg has it),
   the keyframe interval, the **preferred link** (which address comes first in the
   QR code), the **port**, **touch input** (on or off; off also turns off typing
   and pointer mode), and **paired phones**. The
@@ -253,12 +285,16 @@ python3 tandemd.py --help
 
 ```
 --backend auto|hyprland|gnome|kde        # auto-detected from the session
---width 2400 --height 1080 --fps 60      # virtual monitor mode
+--width 2400 --height 1080 --fps 60      # virtual monitor mode; --fps is a maximum that
+                                         #   phones may lower (RATE, frame_rate.py)
 --side right|left|up|down --scale 1.5    # placement (applied live on SIGUSR1)
---bitrate 12M --gop 30                   # encoder (Hyprland: GOP is at least 1 s of frames)
+--bitrate 12M --gop 30                   # encoder: bitrate is a ceiling at any fps; GOP is at least 1 s of frames
 --encoder auto|vah264enc|nvh264enc|x264enc|…  # GNOME, KDE: GStreamer element to try first
 --encoder auto|h264_nvenc|h264_vaapi|libx264|libopenh264  # Hyprland: compositor GPU, CPU fallback
---device /dev/dri/renderD128             # Hyprland: VA-API node (h264_vaapi)
+                                         #   (libopenh264 only if ffmpeg has it)
+--device /dev/dri/renderD128             # Hyprland: VA-API GPU (h264_vaapi); any node of it,
+                                         #   used as its render node; a GPU other than
+                                         #   Hyprland's goes through xdph + GStreamer
 --host 0.0.0.0 --port 5000               # default: every interface, IPv4 and IPv6
 --keep-output                            # Hyprland: keep the monitor when the daemon exits
                                          #   (GNOME, KDE: it always goes with the daemon)
@@ -315,7 +351,10 @@ linux/
   qr.py                 dependency-free QR encoder (half-block terminal output)
   tandemd.py            daemon: backend → NAL parse → GOP cache → TCP broadcast
   secure_link.py        TLS certificate, pairing key, handshake, lock-out
-  device_fit.py         fit to device: sizes the monitor to the phone's screen (SIZE)
+  device_fit.py         fit to device: sizes the monitor to the phone's screen (SIZE);
+                        one settle-and-restart for SIZE and RATE together
+  frame_rate.py         frame-rate agreement: the stream never runs faster than a
+                        phone's display or decoder can take (RATE)
   update_check.py       "a newer Tandem is out": latest GitHub release, each start
   phone_input.py        what admitted phones send back: touches → slots, keys, pointer
   uinput_touch.py       virtual multi-touch touchscreen via /dev/uinput (Hyprland)
@@ -346,7 +385,9 @@ android/app/src/main/java/io/github/saharshbaiju/tandem/
   ConnectTarget.kt      tandem:// QR and deep-link parsing (pairing key, cert fingerprint)
   SecureChannel.kt      TLS, certificate pinning and the pairing proof
   FrameReader.kt        NALU / ASX1 / PING / INPT framing
-  FrameWriter.kt        HELO / AUTH / TUCH / KEYS / PNTR / SIZE (phone to computer)
+  FrameWriter.kt        HELO / AUTH / TUCH / KEYS / PNTR / SIZE / RATE (phone to computer)
+  FrameRates.kt         display mode for the stream's fps, the RATE report, and
+                        DecodeLoadMeter (is the decoder too slow for the stream?)
   TouchForwarder.kt     MotionEvent → touch frames
   PointerGestures.kt    pointer mode: taps, drags, holds and two-finger scrolls → PNTR
   RemoteKeyboard.kt     typing: the phone's keyboard, the key bar, plugged-in keyboards

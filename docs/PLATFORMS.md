@@ -53,26 +53,95 @@ sudo pacman -S --needed libva-utils android-tools   # optional: VA-API probe, ph
   `HYPRLAND_INSTANCE_SIGNATURE`, Tandem uses the one running Hyprland session.
   With several sessions it warns and asks you to run it inside the session.
 - The encoder runs on the GPU that Hyprland renders on, which is the first entry
-  of `AQ_DRM_DEVICES`. On NVIDIA it uses NVENC. This needs the proprietary driver,
-  because NVIDIA's VA-API driver cannot encode. Capture then goes zero-copy through
-  xdg-desktop-portal-hyprland and GStreamer. Install these packages:
-  `xdg-desktop-portal-hyprland gst-plugin-pipewire gst-plugins-base gst-plugins-bad python-gobject`.
-  The installer adds them. Without them, Tandem falls back to wf-recorder, which
-  makes the main screen stutter. On other GPUs, it uses VA-API on that GPU's render
-  node, with the matching `LIBVA_DRIVER_NAME`. To force a choice, use
-  `--encoder h264_nvenc`, `--encoder h264_vaapi`, `--encoder libx264` or
-  `--encoder libopenh264`. Choosing `h264_nvenc` (NVENC in the TUI's
+  of `AQ_DRM_DEVICES` (else the boot GPU). The daemon logs one `encoder: …` line
+  for each one it tries, in this order:
+
+  | Hyprland renders on | Encoders tried, best first |
+  | --- | --- |
+  | NVIDIA | NVENC through xdg-desktop-portal-hyprland + GStreamer (zero-copy) → NVENC through wf-recorder → on a hybrid laptop, the AMD or Intel GPU's VA-API through xdph + GStreamer → x264 → OpenH264 |
+  | AMD or Intel (laptops without a dedicated GPU, desktops) | VA-API through wf-recorder, zero-copy (DMA-BUF) on that GPU → VA-API through xdph + GStreamer → x264 → OpenH264 |
+
+  NVENC needs the proprietary NVIDIA driver, because NVIDIA's VA-API driver
+  cannot encode. The xdph paths need
+  `xdg-desktop-portal-hyprland gst-plugin-pipewire gst-plugins-base gst-plugins-bad python-gobject`
+  (and `gst-plugin-va` for VA-API where the distribution splits it out). The
+  installer adds them. Without them, NVIDIA capture falls back to wf-recorder,
+  which makes the main screen stutter. VA-API uses the GPU's render node with
+  the matching `LIBVA_DRIVER_NAME`, whatever the session exports. Every hardware
+  encoder comes before the CPU: at the same bitrate it gives a sharper picture
+  and costs no CPU.
+
+  To force a choice, use `--encoder h264_nvenc`, `--encoder h264_vaapi`,
+  `--encoder libx264` or `--encoder libopenh264` (the TUI's Configure →
+  Encoder offers OpenH264 only when your ffmpeg has it; many distribution
+  builds leave it out, and asking for it then logs `this ffmpeg has no
+  libopenh264 … using libx264`). Choosing `h264_nvenc` (NVENC in the TUI's
   settings) still takes the zero-copy path first and uses wf-recorder only
   when the portal is missing. Before this, NVENC chosen by name always went
   through wf-recorder, and Hyprland copied every frame on its render thread:
   measured at 2772×1280, 120 Hz, its CPU use climbed from 61 % to 93 % within
-  5 minutes, and the stream fell from 47 to 29 Mbit/s. If the hardware encoder fails to start, meaning it
-  exits or produces nothing for 4 s, the daemon falls back to x264 on the CPU,
-  then OpenH264 (only those `ffmpeg -encoders` lists). On Intel with
+  5 minutes, and the stream fell from 47 to 29 Mbit/s. `--device` names the
+  GPU for VA-API: any of its nodes works (`/dev/dri/card1`,
+  `/dev/dri/renderD128`, a `/dev/dri/by-path/…` link); Tandem uses its render
+  node, because wf-recorder only shares frames zero-copy when it gets exactly
+  the compositor's render node path. If `--device` is a GPU without VA-API
+  encode (for example the NVIDIA one), the first AMD or Intel GPU is used.
+
+  **VA-API on a hybrid laptop.** When Hyprland renders on NVIDIA and VA-API is
+  on the AMD or Intel iGPU, wf-recorder can't share frames with it
+  (`compositor running on different device, disabling DMA-BUF`) and would
+  have to upload them with ffmpeg's `hwupload`. wf-recorder 0.6 only gives
+  its filters a GPU after the filter graph is parsed, and FFmpeg 8 and newer
+  refuse `hwupload` without one while parsing (`A hardware device reference
+  is required to upload frames to`), so this never works with FFmpeg 8+.
+  Tandem logs `VA-API on … isn't the GPU Hyprland renders on …; … so VA-API
+  runs through xdph + GStreamer` and encodes with GStreamer's `vah264enc` on
+  that GPU instead (frames go through system memory, the same copy
+  wf-recorder's NVENC path costs). With FFmpeg 7.1 or older, wf-recorder with
+  `hwupload` is kept as the next fallback.
+
+  Not offered: `h264_amf` needs AMD's proprietary AMF runtime
+  (`libamfrt64.so.1`), which Mesa systems don't have; `h264_vulkan` and
+  `h264_qsv` can't get a device from wf-recorder (`Failed to configure graph
+  filter: Function not implemented`).
+
+  If the hardware encoder fails to start, meaning it exits or produces nothing
+  for 4 s, the daemon moves to the next one. On Intel with
   `intel-media-driver`, the older `i965` driver (`libva-intel-driver`) is tried
-  first if it is installed, for GPUs older than Broadwell. The TUI's
+  next if it is installed, for GPUs older than Broadwell. The TUI's
   Dependencies screen lists the VA-API driver your GPU needs
   (`intel-media-driver` or `libva-mesa-driver`) as optional.
+- **Frame rate follows the phone on Hyprland.** The headless output's mode is
+  `WxH@fps`, and Hyprland renders it at that refresh rate, which is the rate
+  capture gets frames at. When the phones agree on a lower rate than the FPS
+  setting (the frame-rate agreement, `frame_rate.py`), the output gets the new
+  mode before the encoder starts again, in the same mode change as a *Fit to
+  device* resize when both happen together.
+- **Frame rate and bitrate on Hyprland.** wf-recorder opens every encoder with
+  a 1/1000000 time base and no frame rate. x264, VA-API and OpenH264 take the
+  frame rate from the time base, so they believed the stream was 1,000,000
+  fps and gave each frame about bitrate / 1,000,000 bits (x264 logs `MB rate
+  (13920000000) > level limit`). wf-recorder's `-B` flag only labels its own
+  input and never reaches the encoder. Tandem now adds
+  `settb=1/<fps>,setpts=…` to wf-recorder's `-F` filter for every encoder, so
+  the encoder budgets bitrate / fps per frame; `setpts` keeps every timestamp
+  strictly increasing, since the muxer drops a frame whose timestamp repeats.
+  Measured on a 2772×1280 desktop at 20 Mbit/s and 30 fps with x264:
+
+  | | Before | After |
+  | --- | --- | --- |
+  | H.264 level x264 chose | 6.2 | 5.0 |
+  | Keyframes | 263 KB, then 10.5 KB each | 256-286 KB each |
+  | Bitrate with a scrolling terminal | 0.21 Mbit/s | 2.87 Mbit/s over the same 20 s run |
+
+  The bitrate depends on how much moves on the screen: a separate 10 s run
+  (the retry without the BT.709 setting) reached 10.3 Mbit/s. The level and
+  the keyframe sizes are what show the fix.
+
+  NVENC was not affected (it ignores the time base). The xdph + GStreamer
+  paths had the same kind of problem: xdph announces `framerate=0/1`, so
+  NVENC budgeted for a guessed rate; it now gets the stream's rate too
+  (average frame 39 → 83 KB at 30 fps and 20 Mbit/s: twice the detail).
 - If the encoder exits mid-session (a driver hiccup, a GPU reset), the daemon
   restarts it and the phone stays connected. The log shows `the encoder exited;
   restarting capture`, then `capture restarted`.
@@ -341,10 +410,37 @@ desktop is idle, because Mutter only sends frames when something changes. It is
 only set where the installed PipeWire plugin has the property.
 
 Each encoder gets a rate-control buffer of two frames where its GStreamer element
-has one, with a minimum of 250 ms for `x264enc` so its keyframes stay sharp
-(Hyprland's `libx264` uses the same minimum). This limits bursts while
-allowing x264 larger keyframes; the buffer setting is a rate-control budget,
-not a measured end-to-end delay.
+has one, with a minimum of 250 ms so keyframes stay sharp (Hyprland uses the
+same minimum). NVENC gets a minimum of 100 ms instead: it already looked right
+with two frames, and a shorter keyframe burst is less delay on Wi-Fi. `vah264enc` and `vah264lpenc` get at least 500 ms: they reject
+anything smaller and silently used their own 2 s instead before 0.9.3. This
+limits bursts while allowing sharp keyframes; the buffer setting is a
+rate-control budget, not a measured end-to-end delay. Every encoder is also
+told the stream's frame rate (`capssetter`), because PipeWire announces a
+variable rate: before 0.9.3, `vah264enc` (AMD, Intel) and `nvh264enc` assumed
+30 fps and so sent twice the bitrate chosen in Configure at 60 fps, and four
+times at 120, which can fill a Wi-Fi link and delay the picture. OpenH264 now
+runs in its sharper camera mode, which needs that rate. A keyframe comes every
+`max(gop, fps)` frames, at least once a second, as on Hyprland.
+
+The capture itself follows the rate too. Mutter and KWin send frames at their
+own rate (KWin's virtual output runs at 60 Hz whatever the FPS setting), so a
+30 fps stream used to get 60 frames a second, each budgeted at bitrate/30:
+twice the chosen bitrate, which backed the link up until the daemon dropped
+video and resynced, every few seconds. Below 60 fps the capture caps now carry
+`max-framerate=<fps>/1`, which PipeWire hands the compositor as the stream's
+maximum rate (both compositors implement it; not yet checked on a real GNOME
+or KDE session). At 60 and above it is left out, because compositors offer at
+least 60 and a higher cap than one offers would fail to negotiate. If a
+compositor refuses the cap anyway, the retry without the BT.709 colour setting
+drops it too (the log says *… with the BT.709 colour setting and the
+frame-rate cap; retrying it without*). Above 60 there is nothing to gain:
+the virtual monitors send at most 60 frames a second, so the daemon streams at
+most 60 fps on GNOME and KDE (`VIRTUAL_MONITOR_FPS`) and says so in the log.
+Labelling the encoder 120 fps while 60 frames come would spend half the
+chosen bitrate. The FPS is also the most the stream runs
+at: a phone whose display or decoder can't use that many lowers it (see
+*The stream runs below the FPS I set* in Troubleshooting).
 The encoder runs in its own process session, so Ctrl+C in the terminal cannot
 stop capture behind the daemon's back. Touches go to Mutter on their own thread
 and never hold up the video. The daemon's GOP replay gives a phone that connects
@@ -512,6 +608,9 @@ phone's vendor. The pairing QR code then includes that address.
 
 | Symptom | What to check |
 | --- | --- |
+| Picture lags behind, and the lag grows then snaps back every few seconds (phone log: *decoder fell more than 250 ms behind*) | The stream is faster than the phone's decoder handles at that size, so frames wait inside the decoder. Lower **Max FPS** in Configure (60 instead of 120), or the resolution. Since 0.9.3 the app reports this itself and the computer lowers the rate after a few seconds; update both sides. On GNOME and KDE before 0.9.3, a 30 fps setting also sent twice the bitrate (see *How the GNOME backend works*) |
+| The stream runs below the FPS I set (live view: `Monitor : …@45 (max 60: …)`) | A connected phone can't use that many: its display's fastest refresh rate is lower, its decoder claims less at this size, or its decoder was measured falling behind. The text after *max* says which phone and why. The rate goes back up when that phone disconnects while others stay; if it was the last phone, the rate is kept until the next phone connects and is then set for that phone. With nothing limiting it the log says `stream fps is now 60 (the maximum)`. Older apps never lower it. On GNOME and KDE a Max FPS above 60 always runs at 60: their virtual monitors send no more frames than that |
+| Phone: the side sheet says *45 Hz (max 60, decoder)* | The same, seen from the phone: this phone (or another one watching) asked for less than the computer's FPS. *display*: the panel's fastest refresh rate; *decoder*: what the hardware decoder can take at this size |
 | The phone shows two apps, *Screen Extender* and *Tandem* | Screen Extender (`com.archextender`, amVD 0.4 or older) is a separate app from Tandem (`io.github.saharshbaiju.tandem`, 0.5 and later), so one cannot replace the other. Uninstall Screen Extender. See [RELEASING.md](RELEASING.md#names) |
 | Phone: *"reachable, but Tandem isn't running"* | Start it in the TUI (`tandem`, then Start Tandem). Check the daemon log in the live view |
 | Live view: *"port 5000 is used by …; Tandem now uses port 5001"* | Another program, often a Flask or development server whose default is port 5000, already listens on Tandem's port. Tandem never stops other programs. It moves to the next free port, saves the choice in `~/.config/tandem/config.json`, and puts the new port in the QR code. Scan the QR code once more. The port then stays the same. A leftover Tandem daemon on the port is stopped instead, so the port does not change. To pick a port yourself, use Configure → Port |
@@ -541,6 +640,10 @@ phone's vendor. The pairing QR code then includes that address.
 | Hyprland: pressing `d` leaves an empty extra monitor and the log says `not removing … while it is still being captured` | A capture process could not be stopped within 4 s, so Tandem kept the monitor rather than risk freezing Hyprland. Remove it with `hyprctl output remove EXT-1` once `pgrep wf-recorder` shows nothing |
 | Hyprland: resolution or scale ignored | Hyprland 0.55 and later need `hyprctl eval`. The daemon uses it automatically. Check that `hyprctl eval 'return 1'` prints `ok` |
 | Hyprland: `Unsupported format: bgra` or `Cannot create hw frames context` | The encoder is on a different GPU from Hyprland. With `--encoder auto`, Tandem follows the compositor, so check the daemon's `encoder:` log line |
+| Hyprland with x264 or VA-API (Tandem 0.9.2 and older): the phone shows a flat grey screen with only the cursor, or a very blurry picture | wf-recorder told the encoder the stream was 1,000,000 fps, so it got almost no bits per frame; a phone that joined at one of those starved keyframes stayed grey. Update Tandem. The daemon's `capture cmd:` line should contain `settb=1/<fps>`. NVENC was not affected |
+| Hyprland on a hybrid laptop, VA-API chosen: daemon log says `VA-API on … isn't the GPU Hyprland renders on …` | Expected: Hyprland renders on NVIDIA, and wf-recorder can't hand frames to the AMD or Intel GPU with FFmpeg 8+. The stream uses VA-API through xdph + GStreamer (`encoder: VA-API on … via xdph + GStreamer`). If that line is followed by `GStreamer has no VA-API H.264 encoder on …`, install `gst-plugin-va` (or `gst-plugins-bad`) and the GPU's VA driver; Tandem then uses NVENC |
+| Hyprland on an AMD or Intel laptop without a dedicated GPU: the stream uses x264 | The `encoder: VA-API on /dev/dri/renderD… (radeonsi)` attempt failed; the `wf:` lines after it say why. `vainfo` should list `VAProfileH264… VAEntrypointEncSlice`. Fedora and openSUSE ship Mesa with H.264 encoding off (see the row about the CPU encoding above). Tandem also tries VA-API through xdph + GStreamer before the CPU, which needs `xdg-desktop-portal-hyprland` and `gst-plugin-va` |
+| Hyprland: `h264_amf`, `h264_vulkan` or `h264_qsv` | Not supported: AMF needs AMD's proprietary runtime, and wf-recorder can't give Vulkan or QSV encoders a device. Use `h264_vaapi` on AMD and Intel |
 | Hyprland: *"invalid scale"* or *"EXT-1 overlaps"* popup | Tandem snaps the scale to a value Hyprland accepts. If you still see the popup, two daemons are running. The new one waits for the old one to exit |
 | Hyprland on Intel: connects, but the screen stays black | Install `intel-media-driver`. `vainfo` should list `VAProfileH264… VAEntrypointEncSlice*`. Without it, the daemon falls back to x264 after 4 s. The log shows an `encoder: …` line for each attempt |
 | Stutter on Wi-Fi | Connect the computer to the phone's own mobile hotspot. It is a direct link with no router, no other devices competing for airtime and no client isolation. The computer then uses the phone's mobile data for the internet. Otherwise use 5 GHz, lower *Quality*, or use USB tethering |

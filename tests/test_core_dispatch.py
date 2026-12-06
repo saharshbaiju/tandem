@@ -48,7 +48,8 @@ class DepsTest(unittest.TestCase):
                 self.assertEqual(optional[0][2]["debian"],
                                  "gstreamer1.0-plugins-ugly")
                 self.assertLessEqual({row[0] for row in optional[1:]},
-                                     {"VA-API driver", "NVENC (GStreamer)"})
+                                     {"VA-API driver", "VA-API (GStreamer)",
+                                      "NVENC (GStreamer)"})
 
     def test_rows_have_the_documented_shape(self):
         for backend, rows in core.DEPS.items():

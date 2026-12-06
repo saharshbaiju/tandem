@@ -37,6 +37,10 @@ Rules:
 
 The resize itself happens in tandemd's capture supervisor, between stopping
 the encoder and starting it again (see tandemd.resize_monitor).
+
+DeviceFit also coordinates the frame-rate agreement (frame_rate.py): a RATE
+report settles the same way, and a SIZE and a RATE that arrive together
+(both are sent right after pairing) cost one encoder restart, not two.
 """
 
 import json
@@ -106,21 +110,26 @@ def save_last_size(size, path=STATE_PATH):
 
 
 class DeviceFit:
-    """Turns SIZE reports into at most one resize request at a time.
+    """Turns SIZE and RATE reports into at most one restart at a time.
 
     `current()` returns the monitor's size now; `request_restart()` asks the
     capture supervisor to restart the encoder, which first collects the
-    wanted size with take_wanted() and resizes the monitor.
+    wanted size with take_wanted() and resizes the monitor, then applies the
+    agreed frame rate. `rate_changed()` (optional) says whether the frame
+    rate the phones agree on differs from the one the stream runs at.
     """
 
-    def __init__(self, current, request_restart, log, settle=SETTLE):
+    def __init__(self, current, request_restart, log, settle=SETTLE,
+                 rate_changed=None):
         self._current = current
         self._request_restart = request_restart
         self._log = log
         self._settle = settle
+        self._rate_changed = rate_changed
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._pending = None        # (size, who, due) waiting to settle
+        self._rate_due = None       # when to check the frame rate, or None
         self._wanted = None         # size the supervisor should apply
         self._stopped = False
         threading.Thread(target=self._run, name="device-fit",
@@ -144,6 +153,13 @@ class DeviceFit:
             self._pending = (size, who, due)
         self._wake.set()
 
+    def on_rate(self):
+        """What the phones can show or decode changed (a RATE report, a phone
+        leaving): check the frame rate once things settle."""
+        with self._lock:
+            self._rate_due = time.monotonic() + self._settle
+        self._wake.set()
+
     def take_wanted(self):
         """The size to resize to now, or None. Called by the supervisor with
         the encoder stopped."""
@@ -158,27 +174,34 @@ class DeviceFit:
     def _run(self):
         while not self._stopped:
             with self._lock:
-                pending = self._pending
-            if pending is None:
+                dues = [d for d in (self._pending and self._pending[2],
+                                    self._rate_due) if d is not None]
+            if not dues:
                 self._wake.wait()
                 self._wake.clear()
                 continue
-            size, who, due = pending
-            delay = due - time.monotonic()
+            delay = min(dues) - time.monotonic()
             if delay > 0:
-                self._wake.wait(delay)      # a newer report moves `due`
+                self._wake.wait(delay)      # a newer report moves the due time
                 self._wake.clear()
                 continue
+            # The first report due takes every other pending one with it: a
+            # SIZE and a RATE from the same phone are one restart.
+            fitting = None
             with self._lock:
-                if self._pending is not pending:
-                    continue
-                self._pending = None
-                if size == self._current():
-                    continue
-                self._wanted = size
-            self._log("fitting the monitor to {}'s screen: {}x{} -> {}x{}"
-                      .format(who, *self._current(), *size))
-            self._request_restart()
+                pending, self._pending = self._pending, None
+                check_rate, self._rate_due = self._rate_due is not None, None
+                if pending and pending[0] != self._current():
+                    self._wanted = pending[0]
+                    fitting = pending
+            if fitting:
+                size, who, _ = fitting
+                self._log("fitting the monitor to {}'s screen: {}x{} -> {}x{}"
+                          .format(who, *self._current(), *size))
+            rate = bool(check_rate and self._rate_changed
+                        and self._rate_changed())
+            if fitting or rate:
+                self._request_restart()
 
 
 def wants_now(body):

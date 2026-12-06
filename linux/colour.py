@@ -38,6 +38,8 @@ GST_COLORIMETRY = "bt709"
 
 # ffmpeg codec options (wf-recorder -p): label the stream. NVENC also picks
 # its own RGB -> YUV matrix and range from these when it gets RGB frames.
+# Hyprland's wf_recorder_filters decides when they apply: only where the
+# conversion is the BT.709 one, so a stream is never mislabelled.
 FFMPEG_CODEC_PARAMS = ("colorspace=bt709", "color_primaries=bt709",
                        "color_trc=bt709", "color_range=tv")
 
@@ -84,13 +86,3 @@ def wf_recorder_filter(encoder):
     # No ffmpeg binary to ask: swscale has had both options for a decade.
     return "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
 
-
-def wf_recorder_args(encoder):
-    """wf-recorder arguments that make `encoder` follow the convention."""
-    convert = wf_recorder_filter(encoder)
-    if convert is None and not encoder.endswith("_nvenc"):
-        return []        # can't control the conversion: don't mislabel it
-    args = ["-F", convert] if convert else []
-    for param in FFMPEG_CODEC_PARAMS:
-        args += ["-p", param]
-    return args

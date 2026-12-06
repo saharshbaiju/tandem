@@ -50,8 +50,9 @@ import time
 from typing import NamedTuple
 
 from . import kwin_helper
-from .gstreamer import (EncoderSelector, installed_encoders,
-                        missing_pipeline_tools, stop_pipeline)
+from .gstreamer import (VIRTUAL_MONITOR_FPS, EncoderSelector,
+                        installed_encoders, missing_pipeline_tools,
+                        stop_pipeline)
 from .layout import place_beside, side_phrase, valid_scale
 
 # The helper's --name. KWin calls the output "Virtual-<name>".
@@ -843,6 +844,8 @@ class KdeBackend:
     # The virtual output dies with the helper's Wayland connection, so
     # --keep-output can't keep it: teardown() always runs.
     honors_keep_output = False
+    # The capture never gets more frames a second than this (gstreamer.py).
+    max_fps = VIRTUAL_MONITOR_FPS
 
     def __init__(self, args):
         self.a = args

@@ -70,8 +70,8 @@ from .gstreamer import (  # noqa: F401  (re-exported)
     vbv_ms,
     videoconvert,
 )
-from .gstreamer import (EncoderSelector, installed_encoders,
-                        missing_pipeline_tools)
+from .gstreamer import (VIRTUAL_MONITOR_FPS, EncoderSelector,
+                        installed_encoders, missing_pipeline_tools)
 from .layout import _overlaps, place_beside  # noqa: F401  (re-exported)
 
 SC_BUS = "org.gnome.Mutter.ScreenCast"
@@ -825,6 +825,8 @@ class GnomeBackend:
     # The virtual monitor dies with our D-Bus connection, so --keep-output
     # can't keep it: teardown() always runs.
     honors_keep_output = False
+    # The capture never gets more frames a second than this (gstreamer.py).
+    max_fps = VIRTUAL_MONITOR_FPS
 
     def __init__(self, args):
         self.a = args

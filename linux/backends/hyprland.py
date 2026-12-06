@@ -10,6 +10,13 @@ When Hyprland renders on NVIDIA, wf-recorder can only capture through shared
 memory, which costs Hyprland a GPU readback per frame on its render thread
 (main-screen stutter). There the capture goes through xdph + GStreamer +
 NVENC instead, all on the GPU; see xdph.py. wf-recorder stays the fallback.
+VA-API on a GPU other than Hyprland's (a hybrid laptop's iGPU) also goes
+through xdph, into GStreamer's VA encoder, because wf-recorder can't upload
+frames to it with FFmpeg 8+ (see "Encoder selection").
+
+Every wf-recorder encoder is told the stream's frame rate through its -F
+filter (encoder_timebase_filter); wf-recorder alone makes x264 and VA-API
+believe the stream is 1,000,000 fps.
 
 Touch input: a uinput touchscreen ("tandem-touch", see uinput_touch.py) that
 Hyprland maps onto EXT-1, so touches land on the phone's monitor and the mouse
@@ -28,6 +35,7 @@ which detects the dialect once (dialect()) and sends either `hyprctl eval
 '<lua>'` or the legacy keyword/dispatch form.
 """
 
+import functools
 import glob
 import json
 import os
@@ -637,10 +645,17 @@ class EventWatcher:
 # Encoder selection: encode on the GPU Hyprland renders on
 #
 # wf-recorder can only share frames zero-copy (DMA-BUF) with an encoder on the
-# compositor's own GPU; across GPUs it falls back to CPU copies that VA-API
-# can't upload ("Unsupported format: bgra"). On hybrid laptops Hyprland's
-# render GPU is the first entry of AQ_DRM_DEVICES (else the boot VGA device).
-# NVIDIA's VA driver (nvidia-vaapi-driver) only decodes, so NVIDIA -> NVENC.
+# compositor's own GPU, and only when its -d is literally the compositor's
+# render node path. Across GPUs it logs "compositor running on different
+# device, disabling DMA-BUF" and hands over frames in system memory, which
+# VA-API needs uploaded (hwupload). wf-recorder 0.6 gives its filters their
+# GPU only after parsing the filter graph, and FFmpeg 8+ checks hwupload's
+# GPU while parsing ("A hardware device reference is required"), so that
+# never works with FFmpeg 8 or newer. VA-API on another GPU therefore goes
+# through xdph + GStreamer (XDPH_VA), which uploads by itself.
+# On hybrid laptops Hyprland's render GPU is the first entry of
+# AQ_DRM_DEVICES (else the boot VGA device). NVIDIA's VA driver
+# (nvidia-vaapi-driver) only decodes, so NVIDIA -> NVENC.
 
 VA_DRIVERS = {"amdgpu": "radeonsi", "radeon": "radeonsi",
               "i915": "iHD", "xe": "iHD"}
@@ -670,6 +685,57 @@ def render_node(card):
     for d in sorted(glob.glob(f"/sys/class/drm/{card}/device/drm/renderD*")):
         return "/dev/dri/" + os.path.basename(d)
     return None
+
+
+def render_node_of(device):
+    """The /dev/dri/renderDN path of any DRM node of a GPU (cardN, renderDN
+    or a /dev/dri/by-path symlink), or None. wf-recorder compares its -d
+    with the compositor's render node as a string, so only this exact form
+    gets zero-copy capture."""
+    card = _card_of(device) if device else None
+    return render_node(card) if card else None
+
+
+def same_gpu_as_compositor(device):
+    """False only when `device` is known to be a different GPU from the one
+    Hyprland renders on (when either is unknown, assume the same one, which
+    is what wf-recorder's own default does)."""
+    card, other = compositor_card(), _card_of(device) if device else None
+    return not (card and other) or card == other
+
+
+def va_encode_nodes():
+    """Render nodes of the GPUs with a VA-API driver that can encode (AMD,
+    Intel) installed, in node order."""
+    return [node for node in sorted(glob.glob("/dev/dri/renderD*"))
+            if (va := va_driver_for(node)) and va_installed(va)]
+
+
+@functools.lru_cache(maxsize=None)
+def ffmpeg_major_libavfilter():
+    """Major version of the libavfilter ffmpeg (and so wf-recorder) uses,
+    or None when ffmpeg isn't there to ask."""
+    if not shutil.which("ffmpeg"):
+        return None
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-version"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"^libavfilter\s+(\d+)\.", out, re.MULTILINE)
+    return int(match.group(1)) if match else None
+
+
+# libavfilter 11 is FFmpeg 8.0, the first that checks hwupload's GPU while
+# the filter graph is parsed, before wf-recorder has given it one.
+FIRST_LIBAVFILTER_WITHOUT_WF_HWUPLOAD = 11
+
+
+def wf_recorder_can_upload():
+    """True if wf-recorder can upload system-memory frames to VA-API here
+    (FFmpeg 7.1 or older, or a version we couldn't find out)."""
+    major = ffmpeg_major_libavfilter()
+    return major is None or major < FIRST_LIBAVFILTER_WITHOUT_WF_HWUPLOAD
 
 
 def compositor_card():
@@ -715,75 +781,161 @@ def software_encoders():
     offered and the start check sorts it out.
     """
     wanted = ("libx264", "libopenh264")
+    have = ffmpeg_encoders()
+    return [e for e in wanted if e in have] or list(wanted)
+
+
+@functools.lru_cache(maxsize=None)
+def ffmpeg_encoders():
+    """Names `ffmpeg -encoders` lists (asked once), or an empty set."""
     if not shutil.which("ffmpeg"):
-        return list(wanted)
+        return frozenset()
     try:
         out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
                              capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return list(wanted)
-    have = {line.split()[1] for line in out.splitlines()
-            if len(line.split()) > 1}
-    return [e for e in wanted if e in have] or list(wanted)
+        return frozenset()
+    return frozenset(line.split()[1] for line in out.splitlines()
+                     if len(line.split()) > 1)
 
 
 SOFTWARE_DESC = {"libx264": "x264 on the CPU",
                  "libopenh264": "OpenH264 on the CPU"}
 
+XDPH_NVENC = "xdph+nvh264enc"   # pseudo-encoder: the xdph.py NVENC pipeline
+XDPH_VA = "xdph+gst-va"         # pseudo-encoder: xdph into a GStreamer VA encoder
+XDPH_ENCODERS = (XDPH_NVENC, XDPH_VA)
+
+_logged = set()
+
+
+def log_once(message):
+    """log() a message only the first time (encoder_candidates runs on every
+    capture restart)."""
+    if message not in _logged:
+        _logged.add(message)
+        log(message)
+
+
+def xdph_va_candidates(node):
+    """[XDPH_VA candidate] for VA-API on render node `node` through xdph +
+    GStreamer, or [] (with the reason logged once) when that can't run."""
+    element = gstreamer.va_encoder_on(node)
+    if not element:
+        log_once(f"GStreamer has no VA-API H.264 encoder on {node} "
+                 "(gst-plugin-va / gst-plugins-bad, and the GPU's VA driver)")
+        return []
+    reason = xdph.unavailable_reason(
+        elements=("pipewiresrc", "h264parse", element))
+    if reason:
+        log_once(f"VA-API through xdph + GStreamer unavailable ({reason})")
+        return []
+    return [(XDPH_VA, node, {}, f"VA-API on {node} via xdph + GStreamer "
+             f"({element}, frames through system memory)")]
+
+
+def vaapi_candidates(device):
+    """Candidates for VA-API on `device`, best first.
+
+    On the GPU Hyprland renders on: wf-recorder with zero-copy DMA-BUF
+    frames, then the xdph + GStreamer path. On another GPU (a hybrid laptop
+    whose desktop runs on NVIDIA): xdph + GStreamer first, since wf-recorder
+    can only reach that GPU through hwupload, which FFmpeg 8+ rejects.
+    """
+    node = render_node_of(device) or device
+    if gpu_driver(node) and not va_driver_for(node):
+        # e.g. the default /dev/dri/renderD128 is the NVIDIA GPU
+        others = va_encode_nodes()
+        if others:
+            log_once(f"{node} has no VA-API encoder ({gpu_driver(node)}); "
+                     f"using VA-API on {others[0]}")
+            node = others[0]
+    va = va_driver_for(node)
+    # NVIDIA Hyprland setups often export LIBVA_DRIVER_NAME=nvidia
+    # globally; that loads the decode-only driver on an AMD/Intel node.
+    wf = [("h264_vaapi", node, {"LIBVA_DRIVER_NAME": va} if va else {},
+           f"VA-API on {node} ({va or 'default driver'})")]
+    if va == "iHD" and va_installed("i965"):
+        # iHD installed but the GPU predates it (Haswell/Ivy Bridge)
+        wf.append(("h264_vaapi", node, {"LIBVA_DRIVER_NAME": "i965"},
+                   f"VA-API on {node} (i965)"))
+    if same_gpu_as_compositor(node):
+        return wf + xdph_va_candidates(node)
+    log_once(f"VA-API on {node} ({va or 'unknown driver'}) isn't the GPU "
+             f"Hyprland renders on ({compositor_card()}); wf-recorder can "
+             "only hand it frames through hwupload, which FFmpeg 8+ rejects, "
+             "so VA-API runs through xdph + GStreamer")
+    upload = wf_recorder_can_upload()
+    return xdph_va_candidates(node) + [
+        (e, d, env, desc + ", frames uploaded from system memory")
+        for e, d, env, desc in wf if upload]
+
+
+def nvenc_candidates(card, drv):
+    """NVENC candidates for the compositor GPU `card` (kernel driver `drv`).
+
+    "NVENC" chosen in the settings means the same encoder as auto on NVIDIA,
+    so it gets the zero-copy xdph path first too. Through wf-recorder,
+    Hyprland copies every frame on its render thread (70 % of a core at
+    2772x1280@120), which slows the whole desktop on long sessions.
+    """
+    out = []
+    if drv == "nvidia":
+        reason = xdph.unavailable_reason()
+        if reason:
+            log_once(f"zero-copy NVIDIA capture unavailable ({reason}); "
+                     "using wf-recorder, which costs Hyprland a copy per frame")
+        else:
+            out.append((XDPH_NVENC, None, {},
+                        f"NVENC on {card} via xdph + GStreamer (zero-copy)"))
+    out.append(("h264_nvenc", None, {}, f"NVENC on {card or 'NVIDIA'}"))
+    return out
+
 
 def encoder_candidates(requested, device):
-    """Encoders to try, best first: [(ffmpeg encoder, VA node, env, description)].
+    """Encoders to try, best first: [(encoder, device, env, description)].
 
-    auto: the hardware encoder of the GPU Hyprland renders on (zero-copy), then
-    a CPU encoder (x264, else OpenH264), which works on any machine (NVIDIA
-    without NVENC, nouveau, VMs, a VA driver without H.264 encode, ...).
+    `encoder` is an ffmpeg encoder that wf-recorder runs, or one of the
+    xdph + GStreamer pipelines (XDPH_NVENC, XDPH_VA). In order:
+      NVIDIA compositor: NVENC via xdph (zero-copy), NVENC via wf-recorder,
+        then (auto) the VA-API encoder of an AMD/Intel GPU next to it.
+      AMD/Intel compositor: VA-API via wf-recorder (zero-copy), then VA-API
+        via xdph + GStreamer.
+      Then the CPU encoders (x264, else OpenH264), which work on any machine
+      (NVIDIA without NVENC, nouveau, VMs, a VA driver without H.264
+      encode, ...). Every hardware encoder comes first: it gives a sharper
+      picture than the CPU at the same bitrate, and costs no CPU.
     """
     # HEVC is chosen per candidate later (start_capture); select by family.
     requested = requested.replace("hevc_", "h264_").replace("libx265", "libx264")
     card = compositor_card()
     drv = gpu_driver(card) if card else None
     out = []
-    # "NVENC" chosen in the settings means the same encoder as auto on
-    # NVIDIA, so it gets the zero-copy path too. Through wf-recorder,
-    # Hyprland copies every frame on its render thread (70 % of a core at
-    # 2772x1280@120), which slows the whole desktop on long sessions.
-    if requested in ("auto", "h264_nvenc") and drv == "nvidia":
-        reason = xdph.unavailable_reason()
-        if reason:
-            log(f"zero-copy NVIDIA capture unavailable ({reason}); "
-                "using wf-recorder, which costs Hyprland a copy per frame")
-        else:
-            out.append((XDPH_NVENC, None, {},
-                        f"NVENC on {card} via xdph + GStreamer (zero-copy)"))
     if requested == "auto":
         if drv == "nvidia":
-            requested = "h264_nvenc"
+            out += nvenc_candidates(card, drv)
+            igpu = va_encode_nodes()      # hybrid laptop: the iGPU can encode too
+            if igpu:
+                out += xdph_va_candidates(igpu[0])
         else:
-            requested = "h264_vaapi"
-            if card and render_node(card):
-                device = render_node(card)    # same GPU -> zero-copy
-    if requested == "h264_nvenc":
-        out.append((requested, None, {}, f"NVENC on {card or 'NVIDIA'}"))
+            same_gpu = render_node(card) if card else None
+            out += vaapi_candidates(same_gpu or device)
+    elif requested == "h264_nvenc":
+        out += nvenc_candidates(card, drv)
     elif requested == "h264_vaapi":
-        va = va_driver_for(device)
-        # NVIDIA Hyprland setups often export LIBVA_DRIVER_NAME=nvidia
-        # globally; that loads the decode-only driver on an AMD/Intel node.
-        out.append((requested, device, {"LIBVA_DRIVER_NAME": va} if va else {},
-                    f"VA-API on {device} ({va or 'default driver'})"))
-        if va == "iHD" and va_installed("i965"):
-            # iHD installed but the GPU predates it (Haswell/Ivy Bridge)
-            out.append((requested, device, {"LIBVA_DRIVER_NAME": "i965"},
-                        f"VA-API on {device} (i965)"))
+        out += vaapi_candidates(device)
+        if drv == "nvidia":               # still a GPU encoder, before the CPU
+            out += nvenc_candidates(card, drv)
     soft = software_encoders()
+    if requested in SOFTWARE_DESC and requested not in soft:
+        log_once(f"this ffmpeg has no {requested} (many distribution builds "
+                 f"leave it out); using {soft[0]}")
     if requested in soft:                 # explicitly asked for one: first
         soft.remove(requested)
         soft.insert(0, requested)
     fallback = "" if requested in SOFTWARE_DESC else " (fallback)"
     out += [(e, None, {}, SOFTWARE_DESC[e] + fallback) for e in soft]
     return out
-
-
-XDPH_NVENC = "xdph+nvh264enc"   # pseudo-encoder: the xdph.py pipeline
 
 
 def pick_encoder(requested, device):
@@ -806,26 +958,72 @@ def bitrate_bps(bitrate):
 VBV_FRAMES = 2
 
 
-def keyframe_interval(a):
-    """GOP length in frames: the configured one, but at least 1 s of frames.
+# GOP length: shared with GNOME and KDE (at least 1 s of frames).
+keyframe_interval = gstreamer.keyframe_interval
 
-    Capture is damage-driven, so frames (and IDRs) only flow while something
-    changes; a short frame-based GOP meant 2-4 IDR bursts per second of
-    motion. Recovery doesn't need them: a phone that loses a frame asks for a
-    keyframe (KEYQ) and gets the cached GOP replayed. ~1 s keeps the cached
-    GOP well under the per-client queue limit for that replay.
+
+def encoder_timebase_filter(fps):
+    """The ffmpeg filters that tell wf-recorder's encoder the stream's rate.
+
+    wf-recorder opens every encoder with a 1/1000000 time base and no frame
+    rate, and libx264, VA-API and OpenH264 then take the rate from the time
+    base: x264 believed it got 1,000,000 fps ("MB rate (13920000000) > level
+    limit", level 6.2) and gave each frame ~bitrate/1e6 bits. Measured on a
+    2772x1280 desktop at 20 Mb/s, 30 fps: keyframes of 10.5 KB, 0.2 Mb/s in
+    all, a grey or blurry phone; VA-API on radeonsi 1.2 of 20 Mb/s. (NVENC
+    uses its own default and was fine.) -B only labels wf-recorder's input,
+    and -r adds the fps filter that bursts duplicates, so neither helps.
+
+    settb sets the time base wf-recorder then gives the encoder (1/fps), so
+    rate control budgets bitrate/fps per frame: keyframes of 256-286 KB,
+    level 5.0 (the measurements are in ARCHITECTURE.md). Timestamps become multiples of 1/fps; two frames that land
+    in the same tick would share one, and the muxer drops a packet whose
+    timestamp repeats ("non monotonically increasing dts"), losing a
+    reference frame. setpts moves such a frame one tick on, so they stay
+    strictly increasing. Both are cheap and take any frame format, GPU
+    frames included. One argv element; the quotes are filter-graph quoting.
     """
-    return max(int(a.gop), int(a.fps))
+    fps = max(1, int(fps))
+    return (f"settb=1/{fps},"
+            "setpts='if(isnan(PREV_OUTPTS),PTS,max(PTS,PREV_OUTPTS+1))'")
+
+
+# wf-recorder's own VA-API filter, written out because any -F replaces it:
+# VA surfaces must be NV12 for the encoder. (The colour-pinned one is
+# colour.wf_recorder_filter.)
+WF_VAAPI_FILTER = "scale_vaapi=format=nv12:out_range=full"
+
+
+def wf_recorder_filters(encoder, plain_colour, upload=False):
+    """(the -F filter graph, whether to label the stream BT.709) for
+    wf-recorder encoding with `encoder`.
+
+    The graph is the colour conversion (colour.py; NVENC converts by itself)
+    then encoder_timebase_filter. VA-API always needs a conversion to NV12
+    surfaces, and `upload` (frames in system memory, from another GPU) puts
+    hwupload in front of it. The stream is labelled only when its
+    conversion is the BT.709 one, so a fallback is never mislabelled.
+    """
+    convert = None if plain_colour else colour.wf_recorder_filter(encoder)
+    label = not plain_colour and bool(convert or encoder.endswith("_nvenc"))
+    if encoder.endswith("_vaapi"):
+        convert = convert or WF_VAAPI_FILTER
+        if upload:
+            convert = "hwupload," + convert
+    return convert, label
 
 
 def encoder_params(encoder, a):
     """wf-recorder -p options for minimum latency on each encoder."""
     bps = bitrate_bps(a.bitrate)
     vbv = max(bps * VBV_FRAMES // max(int(a.fps), 1), 1)
-    if encoder in ("libx264", "libx265"):
-        # Room for a sharp keyframe (gstreamer.X264_MIN_VBV_MS, same rule on
-        # GNOME and KDE).
-        vbv = max(vbv, bps * gstreamer.X264_MIN_VBV_MS // 1000)
+    if encoder != "libopenh264":
+        # Room for a sharp keyframe (gstreamer.KEYFRAME_MIN_VBV_MS, the
+        # same rule on GNOME and KDE; NVENC's smaller NVENC_MIN_VBV_MS keeps
+        # its keyframe burst short). OpenH264 has no VBV of its own.
+        floor_ms = (gstreamer.NVENC_MIN_VBV_MS if encoder.endswith("_nvenc")
+                    else gstreamer.KEYFRAME_MIN_VBV_MS)
+        vbv = max(vbv, bps * floor_ms // 1000)
     common = [f"g={keyframe_interval(a)}", "bf=0", f"b={bps}",
               f"maxrate={bps}", f"bufsize={vbv}"]
     if encoder.endswith("_nvenc"):
@@ -842,6 +1040,7 @@ def encoder_params(encoder, a):
     # decoders take for many frames. One slice per frame instead; frame
     # threads add a frame of delay each, so use one thread unless the pixel
     # rate is above 1080p60 (ultrafast keeps up with that on one core).
+    # The frame rate x264 budgets for comes from encoder_timebase_filter.
     threads = 1 if a.width * a.height * a.fps <= 1920 * 1080 * 60 else 2
     params = (["x264-params=sliced-threads=0:slices=1"]
               if encoder == "libx264" else [])
@@ -1014,17 +1213,24 @@ def touch_setup_problem():
     return uinput_setup_problem()
 
 
-# What Configure offers besides "auto", in the form --encoder takes here: the
-# GPU encoder families wf-recorder drives, then the CPU ones. "auto" also
-# covers the zero-copy NVIDIA path (xdph + nvh264enc), which has no name of
-# its own. A GPU choice falls back to the CPU encoders; a CPU choice to the
-# other CPU encoder (see encoder_candidates).
+# Every encoder --encoder takes here: the GPU encoder families, then the CPU
+# ones. "auto" also covers the xdph + GStreamer paths, which have no name of
+# their own (h264_nvenc and h264_vaapi use them too). A GPU choice falls back
+# to the CPU encoders; a CPU choice to the other CPU encoder (see
+# encoder_candidates). Not offered: h264_amf (needs AMD's proprietary AMF
+# runtime, which Mesa systems don't have), h264_vulkan (wf-recorder only
+# creates a VA-API device: "Function not implemented") and h264_qsv
+# (wf-recorder has no way to give it a device).
 ENCODER_CHOICES = ("h264_vaapi", "h264_nvenc", "libx264", "libopenh264")
 
 
 def encoder_choices():
-    """Encoders the user can ask for (tandemd --encoder) on Hyprland."""
-    return ENCODER_CHOICES
+    """Encoders the user can ask for (tandemd --encoder) on Hyprland, as
+    Configure offers them: the CPU ones only when this ffmpeg has them
+    (many distribution builds leave out libopenh264, some libx264)."""
+    soft = software_encoders()
+    return ENCODER_CHOICES[:2] + tuple(e for e in ENCODER_CHOICES[2:]
+                                       if e in soft)
 
 
 class HyprlandBackend:
@@ -1121,7 +1327,8 @@ class HyprlandBackend:
                 f"({', '.join(ENCODER_CHOICES)}); choosing automatically")
         cands = encoder_candidates(req, a.device)
         if a.codec == "hevc":            # H.264-only pipelines
-            cands = [c for c in cands if c[0] not in (XDPH_NVENC, "libopenh264")]
+            cands = [c for c in cands
+                     if c[0] not in XDPH_ENCODERS + ("libopenh264",)]
         if self._working:
             cands.sort(key=lambda c: self._key(c) != self._working)
         return cands
@@ -1161,8 +1368,8 @@ class HyprlandBackend:
             attempts = ([self._working_plain] if proven else [False, True])
             for plain in attempts:
                 try:
-                    if encoder == XDPH_NVENC:
-                        self._spawn_xdph(plain_colour=plain)
+                    if encoder in XDPH_ENCODERS:
+                        self._spawn_xdph(encoder, device, plain_colour=plain)
                     else:
                         self._spawn(encoder, device, env, plain_colour=plain)
                 except Exception as e:
@@ -1204,19 +1411,38 @@ class HyprlandBackend:
         if hint:
             log("note: " + hint)
 
-    def _spawn_xdph(self, plain_colour=False):
-        """Zero-copy NVIDIA capture: an xdph screencast into GStreamer NVENC."""
+    def _spawn_xdph(self, encoder=XDPH_NVENC, node=None, plain_colour=False):
+        """Capture through an xdph screencast into GStreamer.
+
+        XDPH_NVENC: zero-copy NVIDIA capture into NVENC (xdph.py).
+        XDPH_VA: the VA-API encoder on render node `node`, with the same
+        pipeline GNOME and KDE use (gstreamer.build_pipeline): the way to
+        VA-API on a GPU other than the one Hyprland renders on.
+        """
         a = self.a
+        kbps = gnome.bitrate_kbps(a.bitrate)
+        if encoder == XDPH_VA:
+            element = gstreamer.va_encoder_on(node)
+            if not element:
+                raise RuntimeError(f"no GStreamer VA-API encoder on {node}")
         self.session = xdph.ScreenCastSession(a.output)
         rfd, wfd = os.pipe()
-        cmd = xdph.build_pipeline(self.session.node,
-                                  gnome.bitrate_kbps(a.bitrate),
-                                  keyframe_interval(a), wfd, fps=a.fps,
-                                  pin_colour=not plain_colour)
+        if encoder == XDPH_VA:
+            cmd = gstreamer.build_pipeline(
+                self.session.node, a.width, a.height, kbps,
+                keyframe_interval(a), element, fd=wfd, fps=a.fps,
+                pin_colour=not plain_colour)
+        else:
+            cmd = xdph.build_pipeline(self.session.node, kbps,
+                                      keyframe_interval(a), wfd, fps=a.fps,
+                                      pin_colour=not plain_colour)
         log("capture cmd: " + " ".join(cmd))
+        # gst_env: without a session-wide LIBVA_DRIVER_NAME=nvidia, which
+        # would hide every VA encoder.
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, pass_fds=(wfd,),
+                                     env=gstreamer.gst_env(),
                                      preexec_fn=_die_with_parent)
         os.close(wfd)              # our copy; EOF arrives when gst exits
         self.stream = os.fdopen(rfd, "rb", buffering=0)
@@ -1230,17 +1456,25 @@ class HyprlandBackend:
             cmd += ["-d", device]
         if not encoder.endswith(("_vaapi", "_nvenc")):
             cmd += ["-x", "yuv420p"]      # phones decode 4:2:0 only
-        if not plain_colour:
-            # RGB -> BT.709 limited, and labelled so (colour.py)
-            cmd += colour.wf_recorder_args(encoder)
+        # RGB -> BT.709 limited (colour.py), then the encoder's frame rate.
+        # Frames from another GPU arrive in system memory and need uploading.
+        convert, label = wf_recorder_filters(
+            encoder, plain_colour,
+            upload=encoder.endswith("_vaapi") and not same_gpu_as_compositor(device))
+        cmd += ["-F", ",".join(([convert] if convert else [])
+                               + [encoder_timebase_filter(a.fps)])]
+        if label:                         # ...and labelled so
+            for param in colour.FFMPEG_CODEC_PARAMS:
+                cmd += ["-p", param]
         # no B-frames (no reorder delay), CBR, minimal encoder pipelining
         for p in encoder_params(encoder, a):
             cmd += ["-p", p]
         # Never `-r`: it adds an ffmpeg fps filter that holds the newest frame
         # until the next one arrives and, after an idle gap, emits idle_s*fps
         # duplicates (with IDRs) in one burst: the "freezes when I drag a
-        # window onto it" bug. Capture stays damage-driven (variable rate);
-        # -B only tells the encoder's rate control the expected rate.
+        # window onto it" bug. Capture stays damage-driven (variable rate).
+        # -B only labels wf-recorder's input with the expected rate; the rate
+        # the encoder budgets for comes from encoder_timebase_filter.
         if "buffrate" in wf_recorder_flags():
             cmd += ["-B", str(a.fps)]
         cmd += [f"--muxer={'hevc' if a.codec == 'hevc' else 'h264'}",
@@ -1371,6 +1605,22 @@ class HyprlandBackend:
                 raise RuntimeError(f"Hyprland refused the mode {width}x{height}")
             if self._touch_mapped:
                 map_touch_device(uinput_touch.DEVICE_NAME, a.output)
+        self._watcher.mute()            # our own change, not the user's
+        time.sleep(MODE_CHANGE_SETTLE)  # before the encoder starts again
+
+    def set_refresh(self, fps):
+        """Give the output a new refresh rate (frame_rate.py); the encoder is
+        stopped. Hyprland renders the headless output at its mode's refresh
+        rate, so that is the rate capture gets frames at: the stream's fps
+        has to be in the mode. tandemd has already set args.fps, which the
+        encoder's settings (-B, rate control, xdph) read when it starts."""
+        a = self.a
+        with self._layout_lock:
+            if not place_output(a.output, a.width, a.height, fps,
+                                valid_scale(a.width, a.height, a.scale),
+                                a.side):
+                raise RuntimeError(f"Hyprland refused the mode "
+                                   f"{a.width}x{a.height}@{fps}")
         self._watcher.mute()            # our own change, not the user's
         time.sleep(MODE_CHANGE_SETTLE)  # before the encoder starts again
 

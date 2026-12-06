@@ -32,6 +32,7 @@ import time
 import colour
 
 from . import gnome   # shared GStreamer probing helpers
+from . import gstreamer
 
 try:
     from gi.repository import Gio, GLib
@@ -72,11 +73,13 @@ def _bus():
     return Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
 
-def unavailable_reason():
-    """Why the xdph + GStreamer path can't be used here, or None if it can."""
+def unavailable_reason(elements=ELEMENTS):
+    """Why the xdph + GStreamer path can't be used here, or None if it can.
+    `elements`: the GStreamer elements the pipeline needs (the NVENC one's by
+    default)."""
     if Gio is None:
         return "python3-gobject is not installed"
-    missing = [e for e in ELEMENTS if not gnome.gst_inspect(e)]
+    missing = [e for e in elements if not gnome.gst_inspect(e)]
     if missing:
         return "GStreamer is missing " + ", ".join(missing)
     try:
@@ -178,6 +181,12 @@ def close_leftover_session():
 def build_pipeline(node, kbps, gop, fd, fps=60, pin_colour=True):
     """gst-launch argv: DMA-BUF frames of `node` -> NVENC -> Annex-B on fd.
 
+    xdph announces framerate=0/1 (max-framerate=60/1, whatever the output's
+    refresh), so NVENC would budget its bits for a guessed rate; the caps
+    are relabelled with `fps` right before it (gstreamer.fixed_rate). At
+    30 fps and 20 Mb/s that doubled the average frame (39.1 -> 83.3 KB,
+    exactly 20 Mb/s / 30; see ARCHITECTURE.md).
+
     Every property beyond the basics is probed, so an older nvcodec plugin
     gets the subset it understands instead of failing to parse (which would
     push capture back onto the slow wl_shm path).
@@ -187,8 +196,10 @@ def build_pipeline(node, kbps, gop, fd, fps=60, pin_colour=True):
         bframes=0,                         # no reorder delay
         zerolatency="true",
         rc_lookahead=0,
-        # A VBV of a couple of frames keeps IDRs from bursting the link.
-        vbv_buffer_size=gnome.vbv_kbits(kbps, fps),
+        # A small VBV keeps IDRs from bursting the link, with some room for
+        # a sharp one (gstreamer.NVENC_MIN_VBV_MS).
+        vbv_buffer_size=gstreamer.keyframe_vbv_kbits(
+            kbps, fps, gstreamer.NVENC_MIN_VBV_MS),
         # SPS/PPS before every IDR; h264parse config-interval=-1 below
         # covers plugins without this.
         repeat_sequence_header="true")
@@ -206,7 +217,7 @@ def build_pipeline(node, kbps, gop, fd, fps=60, pin_colour=True):
             f"! {gnome.LEAKY_QUEUE} "
             f"! glupload ! glcolorconvert "
             f"! {nv12} "
-            f"! {enc} "
+            f"! {gstreamer.fixed_rate(fps)}{enc} "
             f"! h264parse config-interval=-1 "
             f"! video/x-h264,stream-format=byte-stream,alignment=au "
             f"! fdsink fd={fd} sync=false")

@@ -165,7 +165,7 @@ class VaChainTest(unittest.TestCase):
 
     def test_cbr_is_used_when_offered(self):
         self.assertIn("vah264lpenc rate-control=cbr bitrate=12000 "
-                      "key-int-max=30 b-frames=0 target-usage=7 cpb-size=400",
+                      "key-int-max=30 b-frames=0 target-usage=7 cpb-size=6000",
                       self.chain(with_rate_control("cbr", "vbr", "cqp")))
 
     def test_vbr_when_cbr_is_missing(self):
