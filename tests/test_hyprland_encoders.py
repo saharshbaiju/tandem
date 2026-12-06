@@ -7,6 +7,7 @@ first, including NVENC picked by name in the settings."""
 
 import support  # noqa: F401  (must come first: sys.path + scratch HOME)
 
+import types
 import unittest
 from unittest import mock
 
@@ -47,3 +48,22 @@ class NvidiaEncoderTest(unittest.TestCase):
     def test_other_gpus_never_get_the_nvidia_path(self):
         self.assertEqual(encoders("auto", driver="amdgpu"),
                          ["h264_vaapi", "libx264"])
+
+
+class RateControlBufferTest(unittest.TestCase):
+    """x264 gets room for a sharp keyframe (gstreamer.X264_MIN_VBV_MS, as on
+    GNOME and KDE); hardware encoders keep the 2-frame buffer."""
+
+    def bufsize(self, encoder, fps=30, bitrate="20M"):
+        a = types.SimpleNamespace(bitrate=bitrate, fps=fps, gop=30,
+                                  width=2772, height=1280)
+        params = hyprland.encoder_params(encoder, a)
+        return int(next(p for p in params if p.startswith("bufsize="))[8:])
+
+    def test_x264_gets_at_least_250_ms(self):
+        self.assertEqual(self.bufsize("libx264"), 20_000_000 // 4)
+
+    def test_hardware_encoders_keep_two_frames(self):
+        for encoder in ("h264_vaapi", "h264_nvenc", "libopenh264"):
+            with self.subTest(encoder=encoder):
+                self.assertEqual(self.bufsize(encoder), 20_000_000 * 2 // 30)

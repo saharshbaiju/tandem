@@ -20,7 +20,7 @@ EXPECTED_DESCRIPTION = (
     "! capssetter caps=video/x-raw,framerate=60/1 "
     "! x264enc tune=zerolatency speed-preset=ultrafast bitrate=12000 "
     "key-int-max=30 bframes=0 threads=1 sliced-threads=false "
-    "byte-stream=true vbv-buf-capacity=33 ! h264parse config-interval=-1 "
+    "byte-stream=true vbv-buf-capacity=250 ! h264parse config-interval=-1 "
     "! video/x-h264,stream-format=byte-stream,alignment=au "
     "! fdsink fd={fd} sync=false")
 

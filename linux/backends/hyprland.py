@@ -822,6 +822,10 @@ def encoder_params(encoder, a):
     """wf-recorder -p options for minimum latency on each encoder."""
     bps = bitrate_bps(a.bitrate)
     vbv = max(bps * VBV_FRAMES // max(int(a.fps), 1), 1)
+    if encoder in ("libx264", "libx265"):
+        # Room for a sharp keyframe (gstreamer.X264_MIN_VBV_MS, same rule on
+        # GNOME and KDE).
+        vbv = max(vbv, bps * gstreamer.X264_MIN_VBV_MS // 1000)
     common = [f"g={keyframe_interval(a)}", "bf=0", f"b={bps}",
               f"maxrate={bps}", f"bufsize={vbv}"]
     if encoder.endswith("_nvenc"):

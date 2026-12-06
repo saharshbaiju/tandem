@@ -610,7 +610,13 @@ The numbers are for 12 Mbit/s at 60 fps. Details that matter:
   buffer let keyframes grow to several hundred KB and stall the link for the
   frames behind them. Trade-off: right after a keyframe the picture is softer
   for a moment and sharpens over the next frames. The bitrate is passed in bits
-  per second.
+  per second. **x264 gets at least 250 ms** (`gstreamer.X264_MIN_VBV_MS`, the
+  same on GNOME and KDE): with two frames, a full 2772×1280 desktop keyframe
+  came out at QP ~40 (SSIM 0.959 against the screen), and on a still screen
+  every frame after it is a skip, so that soft picture stayed until something
+  moved. 250 ms brings it to 0.993 (QP 26); 400 ms would be 0.998 but makes
+  the once-a-second keyframe burst large for Wi-Fi. Only the keyframe uses the
+  extra room, and hardware encoders keep two frames.
 - **libx264** gets `x264-params=sliced-threads=0:slices=1`, because
   `tune=zerolatency` turns on sliced threads, one slice per thread, and strict
   phone decoders take those NALs for separate frames. It runs `threads=1` up to
@@ -752,7 +758,7 @@ Every encoder is configured the same way, for the same reasons:
 | No B-frames | B-frames need future frames, which adds reorder delay |
 | A keyframe every `max(gop, fps)` frames, about 1 s (Hyprland and xdph), or every `gop` frames (GNOME, KDE) | Fast joins. A lost frame is recovered by `KEYQ` and GOP replay, not by frequent keyframes |
 | CBR at the quality preset's bitrate | No bitrate spikes that stall the link |
-| A rate-control buffer of 2 frames (`cpb-size` on `vah264enc`/`vah264lpenc`, `cpb-length` on `vaapih264enc`, `vbv-buf-capacity` on `x264enc`, `vbv-buffer-size` on `nvh264enc`), each set only if the element has it | Encoders defaulted to 0.6 to 1.5 s, which let each keyframe arrive as one big burst and caused a latency spike every GOP. `openh264enc` has no such property |
+| A rate-control buffer of 2 frames (`cpb-size` on `vah264enc`/`vah264lpenc`, `cpb-length` on `vaapih264enc`, `vbv-buffer-size` on `nvh264enc`); `x264enc` uses `vbv-buf-capacity` with a minimum of 250 ms (`X264_MIN_VBV_MS`). Each property is set only if the element has it | Encoders defaulted to 0.6 to 1.5 s, allowing large keyframe bursts. The x264 minimum avoids excessive keyframe quantization at high frame rates, at the cost of allowing larger bursts. The VBV setting is a rate-control budget, not measured end-to-end latency. `openh264enc` has no such property |
 | One slice per frame (`sliced-threads=false` for x264) | The phone's hardware decoder wants one complete access unit per input buffer |
 | No frame held inside x264: `threads=1`, and `capssetter caps=video/x-raw,framerate=<fps>/1` in front of `x264enc` (when gst-plugins-good has it) | GNOME and KWin send a frame only when something changes, so a frame the encoder holds back appears only with the next change. A click's result could show up seconds late (issue #6). Each x264 frame thread past the first holds one frame (the old `threads=2` held two with the variable rate below), and the `framerate=0/1` that a damage-driven PipeWire stream announces makes x264 hold one more. x264 encodes at a constant rate anyway (`tune=zerolatency` sets force-cfr), so only the caps label changes. One core of ultrafast keeps up with 1080p60; a slower CPU drops frames at the leaky queue instead of falling behind |
 | Raw Annex-B, no container | The decoder reads it directly |
@@ -1440,7 +1446,7 @@ next to each rule explain the details.
 | Workspaces 1 to 10 forced onto the laptop | Fixed workspace rules for both screens | One workspace, chosen at runtime above the user's, bound to EXT only and disabled on disconnect |
 | EXT jumps to the wrong mode or position after saving `hyprland.conf` | A config reload rebuilds all rules from the files | `EventWatcher` re-applies EXT's rule, workspace and touch mapping after `configreloaded` and monitor hotplug, with echo suppression |
 | The phone freezes for a moment when a window is dragged onto it | wf-recorder's `-r` held frames and, after an idle gap, emitted seconds of duplicates with keyframes in one burst | No `-r`. Capture is damage-driven, and `-B` only informs rate control |
-| A latency spike every keyframe | Encoders' default 0.6 to 1.5 s rate-control buffers let keyframes grow to several hundred KB | A 2-frame buffer on every encoder, and a GOP of about 1 s |
+| A latency spike every keyframe | Encoders' default 0.6 to 1.5 s rate-control buffers let keyframes grow to several hundred KB | A 2-frame buffer where supported (minimum 250 ms for x264 on every desktop), and a GOP of about 1 s |
 | The phone stays frozen or garbled after a lost or oversized frame | The phone could only wait for the next natural keyframe | `KEYQ`: the daemon replays the cached GOP, asks for a keyframe, or restarts the encoder after 4 s |
 | A phone seconds behind on weak Wi-Fi | The queue was bounded by bytes only | Video queues are bounded by age (0.3 s), and a phone that falls behind gets the GOP replayed |
 | The stream stops for good when the encoder exits | Capture ended the daemon | `supervise_capture` restarts the encoder with backoff, keeping the monitor and the phones |

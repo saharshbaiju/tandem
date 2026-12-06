@@ -330,6 +330,17 @@ def bitrate_kbps(bitrate):
 VBV_FRAMES = 2
 
 
+# x264 (the CPU encoder, on every desktop) needs room for a keyframe: with
+# only VBV_FRAMES frames of budget a full 2772x1280 desktop came out at QP
+# ~40, visibly soft, and a still screen kept that picture until something
+# moved (P-frames skip unchanged blocks). Measured on a real desktop at
+# 20 Mb/s: 2 frames at 30 fps (67 ms) SSIM 0.959, 100 ms 0.983, 250 ms 0.993,
+# 400 ms 0.998. 250 ms is sharp while the once-a-GOP burst stays small enough
+# for Wi-Fi. Only the keyframe uses the room; hardware encoders keep
+# VBV_FRAMES.
+X264_MIN_VBV_MS = 250
+
+
 def vbv_ms(fps):
     """VBV length in milliseconds (for encoders that size it in time)."""
     return max(1, round(1000 * VBV_FRAMES / max(1, fps)))
@@ -472,7 +483,7 @@ def encoder_chain(enc, kbps, gop, fps=60, pin_colour=True):
             enc, "tune=zerolatency", "speed-preset=ultrafast",
             f"bitrate={kbps}", f"key-int-max={gop}", "bframes=0", "threads=1",
             "sliced-threads=false", "byte-stream=true",
-            vbv_buf_capacity=vbv_ms(fps)))
+            vbv_buf_capacity=max(X264_MIN_VBV_MS, vbv_ms(fps))))
     if enc == "openh264enc":
         # openh264 has no VBV-size property; its bitrate mode is already
         # frame-level and skips frames rather than buffering them.

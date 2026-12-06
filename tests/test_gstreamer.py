@@ -227,7 +227,7 @@ class PipelineTest(unittest.TestCase):
             "capssetter caps=video/x-raw,framerate=60/1 ! x264enc "
             "tune=zerolatency speed-preset=ultrafast bitrate=12000 "
             "key-int-max=30 bframes=0 threads=1 sliced-threads=false "
-            "byte-stream=true vbv-buf-capacity=33")
+            "byte-stream=true vbv-buf-capacity=250")
 
     def test_x264_chain_without_capssetter(self):
         with FakeInspect({k: v for k, v in self.ELEMENTS.items() if k != "capssetter"}):
