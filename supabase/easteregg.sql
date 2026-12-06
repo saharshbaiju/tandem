@@ -211,14 +211,10 @@ from anon, authenticated;
 revoke select on public.push_subs, public.ip_hits, public.reserved_names, public.pixel_log, public.players,
   public.party_settings, public.blocked_words from anon, authenticated;
 
--- Live updates for the chat, votes, locks and board resets. Pixels are not
--- sent one by one: see "Batched pixel updates" at the end of this file.
+-- Live updates for the chat, votes, locks and board resets. Pixels: see
+-- "Batched pixel updates" at the end of this file.
 do $$
 begin
-  if exists (select 1 from pg_publication_tables
-             where pubname = 'supabase_realtime' and tablename = 'pixels') then
-    alter publication supabase_realtime drop table public.pixels;
-  end if;
   if not exists (select 1 from pg_publication_tables
                  where pubname = 'supabase_realtime' and tablename = 'messages') then
     alter publication supabase_realtime add table public.messages;
@@ -1019,21 +1015,16 @@ end $$;
 
 -- ------------------------------------------------- batched pixel updates --
 -- Sending every pixel to every visitor costs (pixels x visitors) realtime
--- messages. Instead a trigger notes which squares changed and sends them as
--- one broadcast on the 'party' channel once 4 changes are waiting. Fewer than
--- 4 (a quiet board) go out after waiting 2 seconds, from a job that runs
--- every 2 seconds. Nothing changed: nothing is sent.
--- Needs pg_cron (Database -> Extensions; this turns it on if it can).
-
-create extension if not exists pg_cron;
+-- messages. Instead a trigger notes which squares changed, and a job every
+-- 2 seconds sends everything new as one broadcast on the 'party' channel.
+-- Nothing changed: nothing is sent. If the job can't start (no pg_cron or no
+-- realtime.send), pixels keep going out one by one, so the board stays live.
 
 create table if not exists public.pixel_changes (
   id bigserial primary key,
   x  smallint not null,
-  y  smallint not null,
-  at timestamptz not null default clock_timestamp()
+  y  smallint not null
 );
-alter table public.pixel_changes add column if not exists at timestamptz not null default clock_timestamp();
 alter table public.pixel_changes enable row level security;   -- no policies: nobody reads it directly
 revoke all on public.pixel_changes from anon, authenticated;
 
@@ -1047,6 +1038,7 @@ begin
   end if;
   return null;
 end $$;
+revoke all on function public._note_pixel_change() from public, anon, authenticated;
 
 drop trigger if exists pixels_note_change on public.pixels;
 create trigger pixels_note_change after insert or update or delete on public.pixels
@@ -1081,36 +1073,27 @@ begin
 end $$;
 revoke all on function public.flush_pixel_changes() from public, anon, authenticated;
 
--- 4 changes waiting: send them now
-create or replace function public._flush_at_four()
-returns trigger
-language plpgsql security definer set search_path = public
-as $$
+-- Start the job. Only once it's running do pixels stop going out one by one.
+do $$
 begin
-  if (select count(*) from pixel_changes) >= 4 then perform flush_pixel_changes(); end if;
-  return null;
+  begin
+    create extension if not exists pg_cron;
+    if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is null then
+      raise exception 'realtime.send is missing';
+    end if;
+    perform cron.schedule('pixel-flush', '2 seconds', 'select public.flush_pixel_changes()');
+    perform cron.schedule('pixel-flush-tidy', '17 * * * *',
+      'delete from cron.job_run_details where end_time < now() - interval ''1 hour''');
+    if exists (select 1 from pg_publication_tables
+               where pubname = 'supabase_realtime' and tablename = 'pixels') then
+      alter publication supabase_realtime drop table public.pixels;
+    end if;
+    raise notice 'Batched pixel updates are ON (every 2 seconds).';
+  exception when others then
+    raise warning 'Batched pixel updates are OFF (%). Pixels keep going out one by one.', sqlerrm;
+    if not exists (select 1 from pg_publication_tables
+                   where pubname = 'supabase_realtime' and tablename = 'pixels') then
+      alter publication supabase_realtime add table public.pixels;
+    end if;
+  end;
 end $$;
-revoke all on function public._flush_at_four() from public, anon, authenticated;
-drop trigger if exists pixel_changes_flush on public.pixel_changes;
-create trigger pixel_changes_flush after insert on public.pixel_changes
-  for each statement execute function public._flush_at_four();
-
--- fewer than 4, but waiting 2 seconds already: send them anyway
-create or replace function public.flush_stale_pixel_changes()
-returns int
-language plpgsql security definer set search_path = public
-as $$
-begin
-  if exists (select 1 from pixel_changes where at < clock_timestamp() - interval '2 seconds') then
-    return flush_pixel_changes();
-  end if;
-  return 0;
-end $$;
-revoke all on function public.flush_stale_pixel_changes() from public, anon, authenticated;
-revoke all on function public._note_pixel_change() from public, anon, authenticated;
-
--- The 2-second safety net (re-running this file just updates the job), and an hourly
--- tidy-up of the job's own run log so it doesn't grow forever.
-select cron.schedule('pixel-flush', '2 seconds', 'select public.flush_stale_pixel_changes()');
-select cron.schedule('pixel-flush-tidy', '17 * * * *',
-  $$delete from cron.job_run_details where end_time < now() - interval '1 hour'$$);
