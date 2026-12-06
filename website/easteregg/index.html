@@ -36,6 +36,14 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
+<div class="loader" id="loader" role="status" aria-live="polite">
+  <div class="loader-card">
+    <canvas class="sprite" data-sprite="spiral" data-px="4" aria-hidden="true"></canvas>
+    <p class="px loader-title">TANDEM PIXEL PARTY</p>
+    <div class="cane" aria-hidden="true"><span></span></div>
+    <p class="loader-line" id="loaderLine">Loading...</p>
+  </div>
+</div>
 <canvas id="snow" aria-hidden="true"></canvas>
 
 <div class="app" id="app">
@@ -252,14 +260,6 @@
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
-<div class="loader" id="loader" role="status" aria-live="polite" hidden>
-  <div class="loader-card">
-    <canvas class="sprite" data-sprite="spiral" data-px="4" aria-hidden="true"></canvas>
-    <p class="px loader-title">TANDEM PIXEL PARTY</p>
-    <div class="cane" aria-hidden="true"><span></span></div>
-    <p class="loader-line" id="loaderLine">Loading...</p>
-  </div>
-</div>
 
 <template id="promoToast">
   <div class="toast promo-toast">

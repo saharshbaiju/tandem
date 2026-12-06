@@ -231,6 +231,10 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 .loader.done { animation: loader-out .36s steps(4) forwards; }
 @keyframes loader-out { to { opacity: 0; visibility: hidden; } }
 .loader-card { text-align: center; padding: 24px; }
+/* The dark cover is there from the first frame so the page never flashes;
+   the band and the card only appear if loading takes more than a moment. */
+.loader::before, .loader-card { animation: loader-slow 0s .25s both; }
+@keyframes loader-slow { from { visibility: hidden; } to { visibility: visible; } }
 .loader-card .sprite { display: block; margin: 0 auto 18px; }
 .loader-title { color: var(--gold); font-size: 14px; margin: 0 0 18px; }
 .cane { width: min(280px, 70vw); height: 16px; margin: 0 auto; border: 2px solid var(--ink); background: #000; padding: 2px; }
