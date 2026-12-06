@@ -363,7 +363,15 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 .msgs .sys { color: var(--muted); font-style: italic; }
 .msgs .del, .msgs .ban { float: right; background: none; border: 0; font-size: 11px; padding: 2px 0 0 8px; color: var(--muted); }
 .msgs .del { color: var(--red); }
-.say { display: flex; border-top: 2px solid var(--line); }
+.say { display: flex; border-top: 2px solid var(--line); position: relative; }
+.msgs .who { cursor: pointer; }
+.msgs .mention { color: var(--gold); font-weight: 600; }
+.msgs .mention.me { background: var(--gold); color: #000; padding: 0 3px; }
+.msgs li.pinged { background: #1c1600; box-shadow: inset 3px 0 0 var(--gold); padding-left: 8px; margin-left: -8px; }
+.mentions { position: absolute; left: 0; bottom: 100%; z-index: 5; margin: 0; padding: 0; list-style: none; min-width: 180px; background: #000; border: 2px solid var(--gold); }
+.mentions li { padding: 8px 10px; font-weight: 600; cursor: pointer; }
+.mentions li[aria-selected="true"] { background: #1c1600; box-shadow: inset 3px 0 0 var(--gold); }
+#chatBadge.ping { background: var(--gold); color: #000; }
 .say input {
   flex: 1; min-width: 0;
   background: #000; border: 0; padding: 12px;

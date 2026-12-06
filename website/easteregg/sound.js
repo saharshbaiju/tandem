@@ -71,6 +71,7 @@ const EFFECTS = {
   lock: t => { [1, 2.76, 5.4].forEach((m, i) => tone(hz('E6') * m, t, .9 - i * .25, { type: 'sine', vol: .5 / (i + 1) })); noise(t, .08, { vol: .2 }); },
   send: t => tone(hz('G5'), t, .05, { type: 'triangle', slide: 1.8 }),
   msg: t => tone(hz('E6'), t, .04, { type: 'sine', vol: .4 }),
+  ping: t => { tone(hz('B5'), t, .07, { vol: .55 }); tone(hz('E6'), t + .08, .16, { vol: .55 }); noise(t + .08, .1, { vol: .15 }); },
   error: t => { tone(160, t, .09, { vol: .6 }); tone(120, t + .1, .14, { vol: .6 }); },
   join: t => { ['C5', 'E5', 'G5', 'C6'].forEach((n, i) => tone(hz(n), t + i * .07, .1)); [0, .14, .28].forEach(d => noise(t + d, .12, { vol: .25 })); },
   fanfare: t => { [['C5', 0], ['C5', .12], ['C5', .24], ['G5', .36], ['E5', .66], ['G5', .78], ['C6', .9]].forEach(([n, d]) => tone(hz(n), t + d, .14)); },
