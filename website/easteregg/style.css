@@ -232,6 +232,8 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 .palette .tool:hover, .palette .tool[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
 .palette .tool.holding { border: 2px solid var(--gold); color: #000; }
 .picking .stage { cursor: copy; }
+.live-line { margin: 4px 0 10px; color: var(--gold); font-size: 9px; letter-spacing: .04em; }
+.live-line b { color: var(--ink); font-weight: 400; }
 
 /* first load */
 .loader { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: #05030A; }
@@ -587,6 +589,14 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 @keyframes toast-in-top { from { transform: translateY(-12px); opacity: 0; } }
 @keyframes toast-out-top { to { transform: translateY(-12px); opacity: 0; } }
 
+/* very narrow phones: the header holds the brand, countdown and four buttons */
+@media (max-width: 389px) {
+  .bar-right { gap: 4px; }
+  .icon-btn { width: 28px; height: 28px; }
+  .icon-btn svg { width: 12px; height: 12px; }
+  .wordmark { font-size: 15px; }
+  .brand .sprite { display: none; }
+}
 @media (max-width: 420px) {
   .tag, .countdown .k, .countdown .sec, .online { display: none; }
   .countdown .v { font-size: 10px; }

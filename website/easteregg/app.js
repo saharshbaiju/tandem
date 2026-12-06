@@ -3,6 +3,7 @@
 // With no Supabase config it runs a local demo backend so the page always works.
 
 import { CONFIG } from './config.js';
+import { sfx, cycleSound, soundMode, resumeOnGesture } from './sound.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -554,7 +555,7 @@ function demoBackend() {
     async board() {
       const d = read();
       const win = now() - 180 * 60e3;
-      return { w: 96, h: 54, bank_max: 10, refill_seconds: 25, frozen_at: '2027-01-01T00:00:00+05:30',
+      return { w: 192, h: 108, bank_max: 10, refill_seconds: 25, frozen_at: '2027-01-01T00:00:00+05:30',
                daily_cap: 250, lock_votes: DEMO_LOCK_VOTES, lock_minutes: 60, vote_window_minutes: 180,
                votes_per_day: 5, vote_box_max: 12,
                pixels: Object.entries(d.pixels).map(([k, v]) => [...k.split(',').map(Number), v[0], v[1]]),
@@ -898,6 +899,7 @@ async function castVote(b) {
     const r = await api.vote(b);
     syncMe(r.me);
     buzz(25);
+    sfx(r.locked ? 'lock' : 'vote');
     if (r.locked) toast(`Locked ${r.locked} squares for ${S.lockMinutes} min. Nice teamwork!`);
     else toast(`Vote counted: ${r.votes}/${r.needed}. Get friends to vote on it too.`);
     setVoteMode(false);
@@ -1087,6 +1089,7 @@ function markSelected() {
 }
 
 function pickColor(i) {
+  if (S.color !== i) sfx('pick');
   S.color = i;
   markSelected();
   updatePlaceBtn();
@@ -1220,6 +1223,7 @@ function keepInView(c) {
 }
 
 function moveCursor(dx, dy) {
+  sfx('tick');
   const c = cursor();
   S.hover = null;
   S.sel = { x: clamp(c.x + dx, 0, S.w - 1), y: clamp(c.y + dy, 0, S.h - 1) };
@@ -1312,6 +1316,7 @@ async function undo() {
   setCell(u.x, u.y, u.prev[0], u.prev[1]);
   buzz(10);
   try {
+    sfx('undo');
     syncMe(await api.undo(u.x, u.y));
     S.dayPixels = Math.max(0, S.dayPixels);
   } catch (err) {
@@ -1356,6 +1361,7 @@ async function place(x, y) {
   S.bank--;
   renderBank();
   spark(x, y);
+  sfx('place', S.color);
   buzz(15);
   try {
     const me = await api.place(x, y, S.color);
@@ -1411,6 +1417,7 @@ function nameColor(name) {
 
 function addMessage(m, quiet) {
   if (msgs.querySelector(`[data-id="${m.id}"]`)) return;
+  if (!quiet && m.username !== S.me?.username) sfx('msg');
   const nearBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 60;
   const li = document.createElement('li');
   li.dataset.id = m.id;
@@ -1454,7 +1461,7 @@ $('#sayForm').addEventListener('submit', async e => {
   const input = $('#sayInput'), body = input.value.trim();
   if (!body) return;
   input.disabled = true;
-  try { await api.send(body); input.value = ''; }
+  try { await api.send(body); input.value = ''; sfx('send'); }
   catch (err) { toast(err.message, 'err'); }
   finally { input.disabled = false; input.focus(); }
 });
@@ -1517,6 +1524,7 @@ $('#joinForm').addEventListener('submit', async e => {
   btn.disabled = true; btn.textContent = 'JOINING...';
   try {
     syncMe(await api.join(name, captcha.token));
+    sfx('join');
     join.close();
     refreshChatAdmin();
     setTimeout(() => { if (!localStorage.getItem('tpp-tour')) startTour(); else toast(`Welcome back, ${name}!`); }, 250);
@@ -1544,6 +1552,31 @@ function setupCaptcha() {
     });
   };
   document.head.append(s);
+}
+
+/* ================================================================ sound */
+
+const SOUND_ICON = {
+  all: '<path d="M1 5h3l4-4v14l-4-4H1z" fill="currentColor"/><path d="M11 3h1v1h1v8h-1v1h-1z M13 1h2v1h-1v2h1v5h-2z" fill="currentColor" transform="translate(0 1) scale(.9)"/>',
+  sfx: '<path d="M1 5h3l4-4v14l-4-4H1z" fill="currentColor"/><path d="M10 5h1v6h-1zM12 3h1v10h-1z" fill="currentColor"/>',
+  off: '<path d="M1 5h3l4-4v14l-4-4H1z" fill="currentColor"/><path d="M10 5h1v1h1v1h1V6h1V5h1v1h-1v1h-1v2h1v1h1v1h-1v-1h-1V9h-1v1h-1v1h-1v-1h1V9h1V7h-1V6h-1z" fill="currentColor"/>',
+};
+function renderSound() {
+  const b = $('#soundBtn'), m = soundMode();
+  b.querySelector('svg').innerHTML = SOUND_ICON[m];
+  b.title = { all: 'Music and sounds (tap for sounds only)', sfx: 'Sounds only (tap for music)', off: 'Muted (tap for sounds)' }[m];
+  b.setAttribute('aria-label', b.title);
+}
+function setupSound() {
+  renderSound();
+  $('#soundBtn').onclick = () => { toast(cycleSound()); renderSound(); };
+  resumeOnGesture();
+  // a soft click on every other button
+  document.addEventListener('pointerdown', e => {
+    const b = e.target.closest('button, .btn, a.icon-btn');
+    if (!b || b.disabled || b.closest('.dpad, #palette, #soundBtn, #undoBtn, .say')) return;
+    sfx('click');
+  });
 }
 
 /* ============================================== loading and buffering */
@@ -1641,6 +1674,7 @@ async function subscribePush(quiet) {
 function showWish() {
   const d = $('#wish');
   if (d.open) return;
+  sfx('fanfare');
   const name = S.me?.username;
   const mine = name ? S.owners.filter(o => o === name).length : 0;
   $('#wishTitle').textContent = name ? `HAPPY 2027, ${name.toUpperCase()}!` : 'HAPPY 2027!';
@@ -1690,8 +1724,8 @@ const ALL_STEPS = [
   {
     target: () => $('#stageWrap'), title: 'THE BOARD',
     text: () => TOUCH
-      ? 'Everyone shares this one canvas, live. Drag to look around, pinch to zoom, or tap a square to jump the cursor there.'
-      : 'Everyone shares this one canvas, live. Drag to look around, scroll to zoom, click a square to paint it.',
+      ? "Everyone shares this one canvas in real time: what others paint appears here instantly, and yours appears for them. Drag to look around, pinch to zoom, tap a square to move the cursor."
+      : "Everyone shares this one canvas in real time: what others paint appears here instantly, and yours appears for them. Drag to look around, scroll to zoom, click a square to paint it.",
   },
   {
     target: () => $('#padCard'), title: 'THE CONTROLLER', touchOnly: true,
@@ -1794,6 +1828,7 @@ function setupChai() {
 /* =============================================================== toasts */
 
 function toast(text, kind = 'info', ms = 2800) {
+  if (kind === 'err') sfx('error');
   const t = document.createElement('div');
   t.className = 'toast' + (kind === 'err' ? ' err' : '');
   t.textContent = text;
@@ -1946,6 +1981,7 @@ async function boot() {
   setupChai();
   setupPad();
   setupCaptcha();
+  setupSound();
   S.undo = []; renderUndo(); setInterval(renderUndo, 5000);
   // close the wish first, so the "wallpaper saved" card isn't stuck behind it
   $('#wishWall').onclick = () => { $('#wish').close(); downloadWallpaper(); };

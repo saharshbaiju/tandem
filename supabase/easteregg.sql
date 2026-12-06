@@ -724,7 +724,8 @@ begin
 end;
 $$;
 
--- Who gets a ping. 'wish': everyone (the New Year wish). 'nudge': a
+-- Who gets a ping. 'wish' and 'announce': everyone who said yes (the New
+-- Year wish, or an announcement you write). 'nudge': a
 -- "come back and paint" ping, only to people who haven't painted for 2 days,
 -- at most 3 per person and never within 3 days of their last ping.
 -- Only the push sender (service role) may call these.
@@ -737,7 +738,7 @@ as $$
          (select count(*) from pixels px where px.username = p.username::text)
     from push_subs s join players p on p.id = s.user_id
    where not p.banned
-     and (p_kind = 'wish' or (
+     and (p_kind in ('wish', 'announce') or (
           p_kind = 'nudge'
           and s.nudges < 3
           and (s.last_sent is null or s.last_sent < now() - interval '3 days')
