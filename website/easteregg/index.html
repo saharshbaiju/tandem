@@ -57,7 +57,7 @@
       <span class="k">2027 IN</span><span class="v" id="countdown">--</span>
     </div>
     <div class="bar-right">
-      <span class="online" title="People on the canvas right now"><i aria-hidden="true"></i><b id="online">1</b><span class="lbl">&nbsp;here</span></span>
+      <span class="online" title="People on the canvas right now"><i aria-hidden="true"></i><b id="online" data-online>1</b><span class="lbl">&nbsp;here</span></span>
       <a class="icon-btn chai-btn" href="#chai" data-chai aria-label="Buy me a coffee" title="Support Tandem"><svg class="chai-glass say-chai" viewBox="0 0 16 16" aria-hidden="true"><path class="steam" d="M6.4 3.6c-.9-.8.9-1.5 0-2.4M9.6 3.6c-.9-.8.9-1.5 0-2.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M2.9 5.2h10.2l-1.2 9.1a1 1 0 0 1-1 .9H5.1a1 1 0 0 1-1-.9z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M3.8 8.6h8.4l-.8 5.6H4.6z" fill="currentColor"/></svg><svg class="bmc-cup say-coffee" viewBox="0 0 35 50" aria-hidden="true"><use href="#bmc-cup"/></svg><span class="say-chai">Buy me a chai</span><span class="say-coffee">Buy me a coffee</span></a>
       <button class="icon-btn" id="helpBtn" type="button" aria-label="How it works" title="How it works">?</button>
       <button class="icon-btn" id="fsBtn" type="button" aria-label="Full screen" title="Full screen" hidden>
@@ -76,6 +76,7 @@
     </div>
     <p class="vote-hint" id="voteHint" hidden></p>
     <div class="hud" aria-live="polite">
+      <span class="chip people" title="People on the canvas right now"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 0h4v4H3zM1 5h8v5H1z" fill="currentColor"/></svg><b data-online>1</b> here</span>
       <span class="chip" id="coords">0, 0</span>
       <span class="chip owner" id="owner" hidden></span>
       <span class="chip lockinfo" id="lockInfo" hidden></span>

@@ -132,13 +132,19 @@ function tandemSprite() {
 
 const SPRITES = { tree: treeSmall(), spiral: treeSpiral(), tandem: tandemSprite() };
 
+// Pixel art is drawn at the screen's real resolution (each art pixel a whole
+// block of device pixels), because Safari on iPhone ignores
+// image-rendering: pixelated when it scales images up and blurs them.
+const DPR = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
+
 function paintSprite(canvas) {
   const g = SPRITES[canvas.dataset.sprite], px = +canvas.dataset.px || 2;
-  canvas.width = g[0].length; canvas.height = g.length;
+  const k = Math.ceil(px * DPR);               // device pixels per art pixel
+  canvas.width = g[0].length * k; canvas.height = g.length * k;
   canvas.style.width = g[0].length * px + 'px'; canvas.style.height = g.length * px + 'px';
   const ctx = canvas.getContext('2d');
   g.forEach((row, y) => row.forEach((c, x) => {
-    if (c !== '.') { ctx.fillStyle = INK[c]; ctx.fillRect(x, y, 1, 1); }
+    if (c !== '.') { ctx.fillStyle = INK[c]; ctx.fillRect(x * k, y * k, k, k); }
   }));
 }
 
@@ -204,10 +210,11 @@ function knitFrame(f) {
 
 function knitBand() {
   const urls = [0, 1, 2, 3].map(f => {
-    const c = document.createElement('canvas');
-    c.width = KNIT_W; c.height = KNIT_H;
+    // drawn at device resolution (a stitch is 2 css px) so nothing is scaled up
+    const k = Math.ceil(2 * DPR), c = document.createElement('canvas');
+    c.width = KNIT_W * k; c.height = KNIT_H * k;
     const ctx = c.getContext('2d');
-    knitFrame(f).forEach((row, y) => row.forEach((ch, x) => { ctx.fillStyle = INK[ch]; ctx.fillRect(x, y, 1, 1); }));
+    knitFrame(f).forEach((row, y) => row.forEach((ch, x) => { ctx.fillStyle = INK[ch]; ctx.fillRect(x * k, y * k, k, k); }));
     return `url(${c.toDataURL()})`;
   });
   const root = document.documentElement.style;
@@ -255,7 +262,7 @@ function startSky() {
   const FIRE = ['#E5161B', '#F5B800', '#3FD69A', '#6FC8FF', '#FF8AD8', '#F8FAFD'];
 
   function layout() {
-    cv.width = innerWidth; cv.height = innerHeight;
+    cv.width = Math.round(innerWidth * DPR); cv.height = Math.round(innerHeight * DPR);
     SW = Math.ceil(innerWidth / P); SH = Math.ceil(innerHeight / P);
     for (const c of [lo, back, front]) { c.width = SW; c.height = SH; }
     const st = $('.stage-wrap')?.getBoundingClientRect();
@@ -431,7 +438,7 @@ function startSky() {
       px(Math.round(f.x + Math.sin(f.sway) * (f.z + 1) * .5), Math.floor(f.y), ['#3A4260', '#8E9AB8', '#F4F6FA'][f.z]);
     }
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(lo, 0, 0, SW * P, SH * P);
+    ctx.drawImage(lo, 0, 0, Math.round(SW * P * DPR), Math.round(SH * P * DPR));
   }
 
   layout(); step();
@@ -1940,7 +1947,9 @@ async function boot() {
   setupPad();
   setupCaptcha();
   S.undo = []; renderUndo(); setInterval(renderUndo, 5000);
-  $('#wishWall').onclick = downloadWallpaper;
+  // close the wish first, so the "wallpaper saved" card isn't stuck behind it
+  $('#wishWall').onclick = () => { $('#wish').close(); downloadWallpaper(); };
+  $('#wish [data-painters]').addEventListener('click', () => $('#wish').close());
   $('#wishClose').onclick = () => $('#wish').close();
   $('#wish').addEventListener('click', e => { if (e.target.id === 'wish') e.target.close(); });
   $$('[data-painters]').forEach(b => b.onclick = () => { openSheet(null); openPainters(); });
@@ -1968,7 +1977,7 @@ async function boot() {
   });
   api.on('message', m => addMessage(m));
   api.on('remove', id => msgs.querySelector(`[data-id="${id}"]`)?.remove());
-  api.on('online', n => { $('#online').textContent = Math.max(1, n); });
+  api.on('online', n => { $$('[data-online]').forEach(el => { el.textContent = Math.max(1, n); }); });
   api.on('resync', () => reloadSoon());
   api.on('status', ok => setBuffering(!ok, 'RECONNECTING')); 
   api.on('vote', v => { S.votes.push({ x0: v.x0, y0: v.y0, x1: v.x1, y1: v.y1, voter: v.voter, t: Date.parse(v.created_at) }); computeHeat(); drawReticle(); });
