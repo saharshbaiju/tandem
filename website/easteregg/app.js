@@ -473,9 +473,12 @@ async function liveBackend() {
   // if the live connection drops, reload the board every 10 s until it's back
   let dropped = false, poll = 0;
   const ch = sb.channel('party', { config: { presence: { key: crypto.randomUUID() } } });
-  ch.on('postgres_changes', { event: '*', schema: 'public', table: 'pixels' }, p => {
-      if (p.new && p.new.x != null) emit('pixel', p.new);
-      else if (p.eventType === 'DELETE' && p.old && p.old.x != null) emit('pixel', { x: p.old.x, y: p.old.y, color: -1, username: null });
+  // pixels arrive in batches: the database sends them 4 changes at a time,
+  // or sooner if a change has waited 2 s on a quiet board
+  ch.on('broadcast', { event: 'px' }, ({ payload }) => {
+      if (!payload) return;
+      if (payload.resync) return emit('resync');
+      for (const [x, y, color, username] of payload.c || []) emit('pixel', { x, y, color, username });
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'board_meta' }, () => emit('resync'))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => emit('message', p.new))

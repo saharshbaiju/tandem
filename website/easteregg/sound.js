@@ -2,25 +2,28 @@
 // audio files, nothing to download, nothing under copyright.
 //
 // Effects: short 8-bit blips for painting, undo, colours, votes, chat and
-// buttons. Music: chiptune versions of four carols that are long in the
+// buttons. Music: chiptune versions of five tunes that are long in the
 // public domain (Jingle Bells, 1857; Deck the Halls, 1700s Welsh; We Wish You
-// a Merry Christmas, 16th-century folk; Silent Night, 1818), quiet, with soft
+// a Merry Christmas, 16th-century folk; Silent Night, 1818; Joy to the World,
+// 1839), quiet, with soft
 // sleigh bells. Music is off until the visitor turns it on.
 //
 // Modes, cycled by the speaker button: 'all' (music + effects), 'sfx', 'off'.
 
 let ctx = null, master, sfxBus, musicBus, noiseBuf;
 let mode = localStorage.getItem('tpp-sound') || 'sfx';
-let musicTimer = 0, songIx = Math.floor(Math.random() * 4), lastTick = 0;
+let musicTimer = 0, songIx = Math.floor(Math.random() * 5), lastTick = 0;
 
 function audio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return ctx; }
+  if (ctx) { if (ctx.state !== 'running') ctx.resume(); return ctx; }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
+  // iPhone: play through the silent switch, like a game would
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   ctx = new AC();
   master = ctx.createGain(); master.gain.value = 1; master.connect(ctx.destination);
-  sfxBus = ctx.createGain(); sfxBus.gain.value = .22; sfxBus.connect(master);
-  musicBus = ctx.createGain(); musicBus.gain.value = .07; musicBus.connect(master);
+  sfxBus = ctx.createGain(); sfxBus.gain.value = .5; sfxBus.connect(master);
+  musicBus = ctx.createGain(); musicBus.gain.value = .1; musicBus.connect(master);
   // a soft echo on the music, like a snowy street
   const delay = ctx.createDelay(); delay.delayTime.value = .27;
   const fb = ctx.createGain(); fb.gain.value = .25;
@@ -59,8 +62,8 @@ function noise(start, dur, { vol = .5, bus = sfxBus, hp = 6000 } = {}) {
 const PENTA = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6'];
 
 const EFFECTS = {
-  click: t => tone(1400, t, .025, { vol: .35 }),
-  tick: t => tone(900, t, .018, { type: 'triangle', vol: .5 }),
+  click: t => { tone(880, t, .045, { vol: .5 }); tone(1320, t + .02, .04, { vol: .3 }); },
+  tick: t => tone(660, t, .04, { type: 'square', vol: .45 }),
   place: (t, c = 0) => { const f = hz(PENTA[(c >> 2) % PENTA.length]); tone(f, t, .07); tone(f * 2, t + .03, .05, { vol: .4 }); },
   undo: t => { tone(hz('E5'), t, .06); tone(hz('B4'), t + .06, .09); },
   pick: t => tone(hz('A5'), t, .08, { type: 'triangle', slide: 1.5 }),
@@ -77,8 +80,19 @@ export function sfx(name, arg) {
   if (mode === 'off' || !EFFECTS[name]) return;
   if (name === 'tick') { const n = performance.now(); if (n - lastTick < 45) return; lastTick = n; }
   if (!audio()) return;
-  EFFECTS[name](ctx.currentTime + .005, arg);
+  const play = () => EFFECTS[name](ctx.currentTime + .01, arg);
+  // a phone may still be waking the audio up on the first tap: play once it's ready
+  if (ctx.state === 'running') play(); else ctx.resume().then(play, () => {});
 }
+
+// Unlock audio on the first touch, click or key. iPhones only allow it on a
+// touchend or click, so listen for those too, and play a silent blip to wake it.
+function unlock() {
+  if (mode === 'off' || !audio()) return;
+  const b = ctx.createBufferSource(); b.buffer = ctx.createBuffer(1, 1, 22050); b.connect(ctx.destination); b.start(0);
+  if (ctx.state === 'running') ['pointerdown', 'touchend', 'click', 'keydown'].forEach(e => removeEventListener(e, unlock, true));
+}
+['pointerdown', 'touchend', 'click', 'keydown'].forEach(e => addEventListener(e, unlock, true));
 
 /* ---------------------------------------------------------------- music */
 // Melodies as "note:beats" with "-" for a rest. Public-domain tunes only.
@@ -99,6 +113,12 @@ const SONGS = [
     'G5:1.5 A5:.5 G5:1 E5:3 G5:1.5 A5:.5 G5:1 E5:3 D6:2 D6:1 B5:3 C6:2 C6:1 G5:3 ' +
     'A5:2 A5:1 C6:1.5 B5:.5 A5:1 G5:1.5 A5:.5 G5:1 E5:3 A5:2 A5:1 C6:1.5 B5:.5 A5:1 G5:1.5 A5:.5 G5:1 E5:3 ' +
     'D6:2 D6:1 F6:1.5 D6:.5 B5:1 C6:3 E6:3 C6:1 G5:1 E5:1 G5:1.5 F5:.5 D5:1 C5:6 -:3' },
+  // 1719 words, 1839 tune: bright and bouncy
+  { name: 'Joy to the World', bpm: 120, notes:
+    'C6:1 B5:.75 A5:.25 G5:1.5 F5:.5 E5:1 D5:1 C5:1.5 G5:.5 A5:1.5 A5:.5 B5:1.5 B5:.5 C6:3 ' +
+    'C6:.5 C6:.5 B5:.5 A5:.5 G5:.75 F5:.25 E5:.5 C6:.5 C6:.5 B5:.5 A5:.5 G5:.75 F5:.25 E5:.5 ' +
+    'E5:.5 E5:.5 E5:.5 E5:.5 E5:.25 F5:.25 G5:1.5 F5:.25 E5:.25 D5:.5 D5:.5 D5:.5 D5:.25 E5:.25 F5:1.5 E5:.25 D5:.25 ' +
+    'C5:.5 C6:1 A5:.5 G5:.75 F5:.25 E5:.5 F5:.5 E5:1 D5:1 C5:2 -:2' },
 ];
 
 function playSong(song, at) {
@@ -129,10 +149,22 @@ function startMusic() {
 }
 function stopMusic() {
   clearInterval(musicTimer); musicTimer = 0;
-  if (ctx) { musicBus.disconnect(); musicBus = ctx.createGain(); musicBus.gain.value = .07; musicBus.connect(master);
+  if (ctx) { musicBus.disconnect(); musicBus = ctx.createGain(); musicBus.gain.value = .1; musicBus.connect(master);
     const delay = ctx.createDelay(); delay.delayTime.value = .27; const fb = ctx.createGain(); fb.gain.value = .25;
     musicBus.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(master); }
 }
+
+// for the local listening page (music.html): play one song once
+export const SONG_NAMES = SONGS.map(x => x.name);
+export function previewSong(i) {
+  stopMusic();
+  if (!audio()) return 0;
+  const t0 = ctx.currentTime + .15;
+  return playSong(SONGS[i], t0) - t0;
+}
+export function stopPreview() { stopMusic(); }
+export const EFFECT_NAMES = Object.keys(EFFECTS);
+export function previewEffect(n) { if (!audio()) return; const go = () => EFFECTS[n](ctx.currentTime + .01, 37); ctx.state === 'running' ? go() : ctx.resume().then(go); }
 
 const LABEL = { all: 'Music and sounds on', sfx: 'Sound effects only', off: 'Sound off' };
 export function soundMode() { return mode; }
