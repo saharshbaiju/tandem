@@ -1561,13 +1561,11 @@ function startLoader() {
   let k = Math.floor(Math.random() * LOAD_LINES.length);
   line.textContent = LOAD_LINES[k];
   loaderT = setInterval(() => { k = (k + 1) % LOAD_LINES.length; line.textContent = LOAD_LINES[k]; }, 1400);
-  // only show it if fetching takes a moment, so a fast load never flashes
-  loaderShowT = setTimeout(() => { el.hidden = false; }, 250);
+  // the cover is up from the first frame; CSS reveals the card after 250 ms
 }
 function endLoader() {
   clearInterval(loaderT); clearTimeout(loaderShowT);
   const el = $('#loader');
-  if (el.hidden) return;
   el.classList.add('done');
   setTimeout(() => { el.hidden = true; }, 360);
 }
