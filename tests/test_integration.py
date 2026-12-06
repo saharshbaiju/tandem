@@ -33,14 +33,17 @@ class KdePackageRowsTest(unittest.TestCase):
     and apt-file (Debian 13, Ubuntu 24.04) on 2026-11-09."""
 
     def test_rows_in_order(self):
-        self.assertEqual(list(packages_by_label("kde")),
+        self.assertEqual(list(packages_by_label("kde"))[:10],
                          ["kscreen-doctor", "C compiler", "pkg-config",
                           "wayland-scanner", "wayland-client headers",
                           "gst-launch-1.0", "pipewiresrc", "videoconvert",
                           "h264parse", "H.264 encoder"])
 
-    def test_every_kde_row_is_required(self):
-        self.assertTrue(all(row[3] for row in core.DEPS["kde"]))
+    def test_only_the_encoder_extras_are_optional(self):
+        optional = {row[0] for row in core.DEPS["kde"] if not row[3]}
+        self.assertLessEqual(optional, {"CPU encoder (fallback)",
+                                        "VA-API driver", "NVENC (GStreamer)"})
+        self.assertIn("CPU encoder (fallback)", optional)
 
     def test_kscreen_doctor_packages(self):
         packages = packages_by_label("kde")["kscreen-doctor"]

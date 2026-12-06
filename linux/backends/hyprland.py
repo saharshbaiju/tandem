@@ -47,7 +47,7 @@ import uinput_touch
 from uinput_touch import (  # noqa: F401
     UINPUT_MODULE_PATH, UINPUT_RULE, UINPUT_RULE_PATH, uinput_setup_problem)
 
-from . import gnome, xdph
+from . import gnome, gstreamer, xdph
 # Re-exported: valid_scale lived here before layout.py was shared.
 from .layout import valid_scale  # noqa: F401
 
@@ -1175,6 +1175,10 @@ class HyprlandBackend:
                                    and (proven or i == len(cands) - 1)):
                     self._working = self._key(cand)
                     self._working_plain = plain
+                    log(gstreamer.encoding_line(
+                        encoder, on_gpu=not encoder.startswith("lib")))
+                    self._explain_cpu_encoding(
+                        encoder, req=getattr(a, "encoder", "auto"))
                     return self.stream
                 self.stop_capture()
                 if not plain:
@@ -1183,6 +1187,18 @@ class HyprlandBackend:
             log(f"encoder {encoder} failed to start; trying the next one")
         raise RuntimeError(f"no working {a.codec.upper()} encoder (tried: "
                            f"{'; '.join(tried) or 'none'})")
+
+    def _explain_cpu_encoding(self, encoder, req):
+        """Once per session: say why the CPU encodes, when the user didn't
+        ask for it (gstreamer.no_hardware_encoder_hint, shared with GNOME
+        and KDE)."""
+        if (getattr(self, "_hinted", False) or not encoder.startswith("lib")
+                or req.startswith("lib")):
+            return
+        self._hinted = True
+        hint = gstreamer.no_hardware_encoder_hint()
+        if hint:
+            log("note: " + hint)
 
     def _spawn_xdph(self, plain_colour=False):
         """Zero-copy NVIDIA capture: an xdph screencast into GStreamer NVENC."""

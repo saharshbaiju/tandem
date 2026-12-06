@@ -64,7 +64,7 @@ stay the same, and they move back when the phone moves back or goes away.
 
 ## Install
 
-### On the computer (Arch, Fedora, Ubuntu, Debian and their derivatives)
+### On the computer (Arch, Fedora, Ubuntu, Debian, openSUSE and their derivatives)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/saharshbaiju/tandem/main/install.sh | bash
@@ -75,7 +75,7 @@ Then open a new terminal and run **`tandem`**.
 The installer places the program in `~/.local/share/tandem` and adds the `tandem`
 command. If needed, it adds `~/.local/bin` to your shell's PATH. It also creates a
 *Tandem* entry in the app menu, and installs the packages your distribution and
-desktop need, using `apt`, `dnf` or `pacman`. It asks for your password once.
+desktop need, using `apt`, `dnf`, `zypper` or `pacman`. It asks for your password once.
 Run the same line again to update. `./install.sh --uninstall` removes Tandem. From a
 git checkout, `./install.sh` installs that checkout instead.
 
@@ -131,6 +131,8 @@ phone, open it, and allow installs from your browser when asked.
    While it waits for the phone, the live view shows **connection checks**. They
    cover whether USB debugging is authorised, whether a firewall is blocking the
    port, and whether Wi-Fi is reachable. They explain why a phone cannot connect yet.
+   None of them asks for a password: where reading the firewall would need one
+   (firewalld on openSUSE), Tandem reads its saved settings instead.
 3. In the app, tap **Scan QR code**, scan the code in the terminal, and tap
    **Connect**. Ripples spread from your finger, and then the screen dissolves into
    your extended desktop.
@@ -218,7 +220,9 @@ tandem
 ```
 
 - **Start Tandem** launches the daemon and opens the live view. It shows the status,
-  the pairing **QR code**, the plain addresses, the touch status and the daemon log.
+  the pairing **QR code**, the plain addresses, the touch status, which encoder
+  is running (for example `vah264enc on the GPU` or `x264enc on the CPU`) and the
+  daemon log.
   `q` returns to the menu and keeps the stream running. `d` disconnects and removes
   the monitor. The whole daemon log is also saved to
   `~/.local/state/tandem/tandemd.log` (the previous session's in `tandemd.log.1`);
@@ -235,7 +239,7 @@ tandem
   while streaming applies side and scale at once. Other changes restart the stream.
   Settings are stored in `~/.config/tandem/config.json`.
 - **Dependencies** lists what is needed for your distribution and backend, using
-  pacman, apt or dnf. Press `i` to install what is missing.
+  pacman, apt, dnf or zypper. Press `i` to install what is missing.
 - **Detected hardware** shows the desktop, the primary monitor, the VA-API node, the
   USB tether link, the phone's panel size (through adb) and the LAN IP.
 
@@ -252,7 +256,7 @@ python3 tandemd.py --help
 --width 2400 --height 1080 --fps 60      # virtual monitor mode
 --side right|left|up|down --scale 1.5    # placement (applied live on SIGUSR1)
 --bitrate 12M --gop 30                   # encoder (Hyprland: GOP is at least 1 s of frames)
---encoder auto|vah264enc|x264enc|…       # GNOME, KDE: GStreamer element to try first
+--encoder auto|vah264enc|nvh264enc|x264enc|…  # GNOME, KDE: GStreamer element to try first
 --encoder auto|h264_nvenc|h264_vaapi|libx264|libopenh264  # Hyprland: compositor GPU, CPU fallback
 --device /dev/dri/renderD128             # Hyprland: VA-API node (h264_vaapi)
 --host 0.0.0.0 --port 5000               # default: every interface, IPv4 and IPv6

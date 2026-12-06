@@ -32,6 +32,7 @@ works, so a GPU whose hardware encoder can't be used still streams with the
 next one (in the end x264 or OpenH264 on the CPU) instead of stopping.
 """
 
+import glob
 import os
 import re
 import shutil
@@ -44,8 +45,21 @@ import time
 import colour
 
 # Hardware encoders first; the VA plugins only register an element when the
-# driver can really encode H.264, so "element exists" is a usable probe.
-ENCODERS = ("vah264enc", "vah264lpenc", "vaapih264enc", "x264enc", "openh264enc")
+# driver can really encode H.264, and nvcodec only registers nvh264enc when an
+# NVIDIA GPU with NVENC is there, so "element exists" is a usable probe. VA-API
+# comes before NVENC: on a laptop with both, it is the integrated GPU the
+# desktop already renders on, and it doesn't wake the NVIDIA one. The CPU
+# encoders come last, as the fallback that works everywhere.
+ENCODERS = ("vah264enc", "vah264lpenc", "vaapih264enc", "nvh264enc",
+            "x264enc", "openh264enc")
+HARDWARE_ENCODERS = ENCODERS[:4]
+
+# VA-API drivers that can't encode. NVIDIA setups often export
+# LIBVA_DRIVER_NAME=nvidia for the whole session (for video decoding in
+# browsers); libva then loads that decode-only driver for *every* GPU, so an
+# AMD or Intel GPU next to it shows no VA-API encoder at all. GStreamer is run
+# without it, and libva picks each GPU's own driver (radeonsi, iHD) itself.
+VA_DRIVERS_WITHOUT_ENCODE = ("nvidia",)
 # The command-line tools and the elements every pipeline built here uses.
 GST_TOOLS = ("gst-launch-1.0", "gst-inspect-1.0")
 PIPELINE_ELEMENTS = ("pipewiresrc", "h264parse", "videoconvert")
@@ -68,12 +82,23 @@ def log(*a):
 _inspect_cache = {}
 
 
+def gst_env(environ=None):
+    """The environment every gst-inspect and gst-launch runs with: ours,
+    without a LIBVA_DRIVER_NAME that names a driver unable to encode
+    (VA_DRIVERS_WITHOUT_ENCODE). A driver the user picked that can encode
+    (i965 on an old Intel GPU) is kept."""
+    env = dict(os.environ if environ is None else environ)
+    if env.get("LIBVA_DRIVER_NAME", "").strip().lower() in VA_DRIVERS_WITHOUT_ENCODE:
+        del env["LIBVA_DRIVER_NAME"]
+    return env
+
+
 def gst_inspect(element):
     """`gst-inspect-1.0 element` output, or "" if the element is missing."""
     if element not in _inspect_cache:
         try:
             r = subprocess.run(["gst-inspect-1.0", element], capture_output=True,
-                               text=True, timeout=10)
+                               text=True, timeout=10, env=gst_env())
             _inspect_cache[element] = r.stdout if r.returncode == 0 else ""
         except Exception:
             _inspect_cache[element] = ""
@@ -163,6 +188,15 @@ def setting_value(element, prop, value):
     return str(value)
 
 
+# One line, the same on every desktop, once an encoder is running: the TUI's
+# live view shows it, so CPU encoding is visible without reading the log.
+ENCODING_LINE = re.compile(r"encoding: (\S+) on the (GPU|CPU)")
+
+
+def encoding_line(encoder, on_gpu):
+    return f"encoding: {encoder} on the {'GPU' if on_gpu else 'CPU'}"
+
+
 def pick_encoder(preferred=None):
     """The requested encoder element if it exists, else the first available
     one from ENCODERS; None when there is none."""
@@ -193,6 +227,67 @@ def encoder_candidates(preferred=None):
             log(f"encoder '{preferred}' isn't installed; choosing "
                 "automatically")
     return installed
+
+
+# --------------------------------------------------------------------------- #
+# Why there is no hardware encoder
+# --------------------------------------------------------------------------- #
+
+GPU_VENDORS = {"amdgpu": "AMD", "radeon": "AMD", "i915": "Intel", "xe": "Intel"}
+
+
+def gpu_kernel_drivers(sys_root="/sys"):
+    """Kernel drivers of the GPUs in this computer ('amdgpu', 'i915',
+    'nvidia', ...), one per GPU, in card order."""
+    drivers = []
+    for card in sorted(glob.glob(f"{sys_root}/class/drm/card[0-9]*")):
+        if "-" in os.path.basename(card):        # card0-HDMI-A-1: a connector
+            continue
+        try:
+            drivers.append(os.path.basename(
+                os.readlink(f"{card}/device/driver")))
+        except OSError:
+            pass
+    return drivers
+
+
+def os_release_ids(path="/etc/os-release"):
+    """ID and ID_LIKE of this distribution, lower case ('fedora', 'debian')."""
+    ids = set()
+    try:
+        for line in open(path):
+            key, _, value = line.strip().partition("=")
+            if key in ("ID", "ID_LIKE"):
+                ids.update(value.strip('"').lower().split())
+    except OSError:
+        pass
+    return ids
+
+
+def no_hardware_encoder_hint(drivers=None, distro_ids=None):
+    """What to do when this computer's AMD or Intel GPU encoded nothing and
+    Tandem fell back to the CPU, or None when there is no such GPU (an
+    NVIDIA-only machine, a VM). Shared by every backend."""
+    drivers = gpu_kernel_drivers() if drivers is None else drivers
+    vendors = sorted({GPU_VENDORS[d] for d in drivers if d in GPU_VENDORS})
+    if not vendors:
+        return None
+    ids = os_release_ids() if distro_ids is None else distro_ids
+    gpu = " / ".join(vendors)
+    hint = (f"no hardware H.264 encoder on your {gpu} GPU, so the CPU encodes "
+            "(more CPU use, softer picture while things move). Check with "
+            "`vainfo`; install the VA-API driver that `tandem` -> "
+            "Dependencies lists.")
+    if "AMD" in vendors and "fedora" in ids:
+        hint += (" Fedora's Mesa has H.264 encoding switched off: install "
+                 "mesa-va-drivers-freeworld from RPM Fusion.")
+    elif "AMD" in vendors and ({"opensuse", "suse"} & ids):
+        hint += (" openSUSE's Mesa has H.264 encoding switched off: install "
+                 "Mesa from the Packman repository.")
+    if os.environ.get("LIBVA_DRIVER_NAME"):
+        hint += (f" LIBVA_DRIVER_NAME={os.environ['LIBVA_DRIVER_NAME']} is "
+                 "set in your session; a wrong one hides the encoder.")
+    return hint
 
 
 def missing_pipeline_tools():
@@ -334,6 +429,21 @@ def encoder_chain(enc, kbps, gop, fps=60, pin_colour=True):
             enc, f"rate-control={_bitrate_mode(enc)}", f"bitrate={kbps}",
             f"keyframe-period={gop}", "max-bframes=0",
             cpb_length=vbv_ms(fps)))
+    if enc == "nvh264enc":
+        # Colour conversion on the GPU too where nvcodec has it, so the CPU
+        # only hands frames over. Ultra-low-latency P1 is NVENC's fastest
+        # mode; quality at desktop bitrates is on par with VA-API.
+        conv = ("cudaupload ! cudaconvert ! "
+                + raw("video/x-raw(memory:CUDAMemory),format=NV12")
+                if gst_inspect("cudaupload") and gst_inspect("cudaconvert")
+                else f"{videoconvert()} ! " + raw("video/x-raw,format=NV12"))
+        preset = next((p for p in ("p1", "low-latency-hp")
+                       if setting_value(enc, "preset", p) is not None), None)
+        return f"{conv} ! " + _with_props(
+            enc, "rc-mode=cbr", f"bitrate={kbps}", f"gop-size={gop}",
+            "bframes=0", *([f"preset={preset}"] if preset else []),
+            tune="ultra-low-latency", zerolatency="true", rc_lookahead=0,
+            vbv_buffer_size=vbv_kbits(kbps, fps))
     if enc == "x264enc":
         # sliced-threads=false keeps one slice per frame; 2 frame threads cost
         # ~1 frame of latency but keep 1080p60 realtime on modest CPUs.
@@ -421,7 +531,7 @@ def spawn_pipeline(build_description, label="gst"):
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, pass_fds=(write_fd,),
-                                start_new_session=True)
+                                start_new_session=True, env=gst_env())
     except BaseException:
         os.close(read_fd)
         raise
@@ -517,6 +627,7 @@ class EncoderSelector:
         self.failed = set()       # encoders that failed in this session
         self.plain_colour = set() # encoders that failed with the colour pin
         self._last = None         # (proc, start time, pinned) of the last start
+        self._hinted = False      # told why the CPU encodes (once)
 
     def _note_how_the_last_one_ended(self):
         """Mark the last started encoder failed if it ended with an error
@@ -568,6 +679,13 @@ class EncoderSelector:
                 continue
             if encoder != tried[0]:
                 log(f"using encoder {encoder}")
+            log(encoding_line(encoder, encoder in HARDWARE_ENCODERS))
+            if encoder not in HARDWARE_ENCODERS and not self._hinted:
+                self._hinted = True
+                hint = no_hardware_encoder_hint()
+                asked = getattr(self.args, "encoder", None)
+                if hint and asked not in ("x264enc", "openh264enc"):
+                    log("note: " + hint)       # not when the user chose the CPU
             self.working = encoder
             self._last = (proc, time.monotonic(), pinned)
             return proc, stream

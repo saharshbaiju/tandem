@@ -58,7 +58,7 @@ Feels like something's missing?
 | Desktop (Wayland) | Distributions |
 | --- | --- |
 | Hyprland | Arch, and anything else running Hyprland |
-| GNOME 40 or newer | Ubuntu 22.04 and newer, Fedora 36 and newer |
+| GNOME 40 or newer | Ubuntu 22.04 and newer, Fedora 36 and newer, openSUSE |
 | KDE Plasma 6 | Arch, CachyOS, EndeavourOS, Fedora KDE, Kubuntu 25.04 and newer, KDE neon, Debian 13, openSUSE |
 
 The phone needs Android 8 or newer. Tandem encodes with NVENC on NVIDIA and

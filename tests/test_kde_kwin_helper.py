@@ -280,8 +280,12 @@ class KdeDependencyRowsTest(unittest.TestCase):
         self.assertNotIn("python gi", self.labels())   # no D-Bus on KDE
         for row in core.DEPS["kde"]:
             with self.subTest(row=row[0]):
-                self.assertEqual(set(row[2]), {"arch", "debian", "fedora"})
-                self.assertTrue(row[3])
+                self.assertEqual(set(row[2]), {"arch", "debian", "fedora", "opensuse"})
+                # Only the encoder extras are optional: the CPU fallback,
+                # and the GPU drivers the machine's GPUs call for.
+                self.assertTrue(row[3] or row[0] in (
+                    "CPU encoder (fallback)", "VA-API driver",
+                    "NVENC (GStreamer)"))
 
     def test_build_rows_pass_when_the_helper_is_already_built(self):
         build_rows = [row for row in core.DEPS["kde"]

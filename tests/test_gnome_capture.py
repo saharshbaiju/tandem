@@ -55,6 +55,12 @@ class GnomeCaptureTest(unittest.TestCase):
             bitrate="12M", gop=30, fps=60, side="right", scale=1.0)
         self.backend = gnome.GnomeBackend(self.args)
         self.backend.node = 77
+        # The note about CPU encoding reads this machine's GPUs; keep the
+        # log to the pipeline itself (the note has its own tests).
+        hint = mock.patch.object(gstreamer, "no_hardware_encoder_hint",
+                                 return_value=None)
+        hint.start()
+        self.addCleanup(hint.stop)
 
     def start(self):
         with mock.patch.object(gstreamer.subprocess, "Popen",
@@ -74,10 +80,13 @@ class GnomeCaptureTest(unittest.TestCase):
                                   "stdout": subprocess.DEVNULL,
                                   "stderr": subprocess.PIPE,
                                   "pass_fds": (write_fd,),
-                                  "start_new_session": True})
-        log.assert_called_once_with(
-            "encoder x264enc; capture cmd: "
-            + EXPECTED_DESCRIPTION.format(fd=write_fd))
+                                  "start_new_session": True,
+                                  "env": gstreamer.gst_env()})
+        self.assertEqual(
+            [c.args[0] for c in log.call_args_list],
+            ["encoder x264enc; capture cmd: "
+             + EXPECTED_DESCRIPTION.format(fd=write_fd),
+             "encoding: x264enc on the CPU"])     # the TUI shows this one
         self.assertEqual((stream.mode, stream.closed), ("rb", False))
         self.backend._place_when_ready.assert_called_once()
 

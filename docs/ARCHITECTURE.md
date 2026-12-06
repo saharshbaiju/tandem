@@ -660,10 +660,30 @@ The encoder chain converts to I420 or NV12 before the encoder. Without that,
 decoders refuse.
 
 The encoders to try are the GStreamer elements that exist, hardware first:
-`vah264enc`, then `vah264lpenc`, `vaapih264enc`, `x264enc` and `openh264enc`
-(`encoder_candidates`). The VA plugins only register an element when the
-driver can encode H.264. That an element exists does not mean every setting
-works, though, so two more checks follow.
+`vah264enc`, then `vah264lpenc`, `vaapih264enc`, `nvh264enc`, `x264enc` and
+`openh264enc` (`encoder_candidates`). The VA plugins only register an element
+when the driver can encode H.264, and nvcodec only registers `nvh264enc` when
+an NVIDIA GPU with NVENC is there. VA-API comes before NVENC: on a laptop with
+both, VA-API is the integrated GPU the desktop already renders on, and using
+it doesn't wake the NVIDIA one. Before 0.9.3 NVENC wasn't offered on GNOME and
+KDE at all, so NVIDIA machines encoded on the CPU there.
+
+`nvh264enc` gets `preset=p1 tune=ultra-low-latency rc-mode=cbr bframes=0
+zerolatency=true rc-lookahead=0` and the 2-frame `vbv-buffer-size`. Where
+nvcodec has `cudaupload` and `cudaconvert`, the colour conversion runs on the
+GPU too (`cudaupload ! cudaconvert ! video/x-raw(memory:CUDAMemory),format=NV12`);
+otherwise `videoconvert` does it on the CPU.
+
+**`LIBVA_DRIVER_NAME=nvidia` is dropped** for every gst-inspect and
+gst-launch (`gst_env`). NVIDIA setups often export it for the whole session,
+for video decoding in browsers. libva then loads NVIDIA's decode-only driver
+for every GPU, so an AMD or Intel GPU next to it showed no VA-API encoder at
+all, and the CPU encoded. Without it libva picks each GPU's own driver
+(radeonsi, iHD). A driver that can encode (`i965` set for an old Intel GPU)
+is kept. The Hyprland path already set the right driver per GPU.
+
+That an element exists does not mean every setting works, though, so two
+more checks follow.
 
 **Every setting is checked before gst-launch sees it** (`setting_value`).
 gst-inspect lists each property's type: for an enum, only the values this
@@ -680,7 +700,19 @@ carry, so such an encoder is skipped rather than used.
 
 **The first encoder that can run is used** (`EncoderSelector`, one per
 backend), so a machine whose hardware encoder can't be used still streams
-with x264 or OpenH264. An encoder fails in one of two ways:
+with x264 or OpenH264. The dependency check makes sure one of those is
+installed on GNOME and KDE (*CPU encoder (fallback)*, optional) even when a
+GPU encoder alone satisfies the required *H.264 encoder* row; before 0.9.3 a
+machine with only `vah264enc` had nothing to fall back to. When the encoder
+that starts is a CPU one and the user didn't pick it, the log says why once
+(`no_hardware_encoder_hint`, shared with Hyprland): which AMD or Intel GPU has
+no hardware encoder, to check `vainfo`, that Fedora's and openSUSE's Mesa
+have H.264 encoding switched off (`mesa-va-drivers-freeworld` from RPM Fusion,
+Mesa from Packman), and a `LIBVA_DRIVER_NAME` that is set. Every backend
+(Hyprland too) also logs `encoding: X on the GPU` or `… on the CPU` once an
+encoder runs (`gstreamer.encoding_line`); the TUI's live view reads that line
+and shows it on its *Stream* row, so CPU encoding is visible without the log.
+An encoder fails in one of two ways:
 
 - A setting it doesn't accept (`EncoderUnusable`, above) is found before it
   starts. It is logged (`encoder X can't be used: …; trying the next one`)
@@ -702,7 +734,7 @@ raises `no H.264 encoder can be used on this system (tried: …)`.
 
 `--encoder` (Configure → Encoder in the TUI) puts one element first. The
 others stay as fallbacks, and a name that isn't installed or isn't one of the
-five is logged and treated as `auto`.
+six is logged and treated as `auto`.
 
 Both backends start the encoder through `backends/gstreamer.py`, so the
 pipeline, its log lines and the errors are written once:
@@ -751,7 +783,7 @@ How each encoder path gets there:
 
 | Path | Conversion | Label |
 | --- | --- | --- |
-| GStreamer (GNOME, KDE): `vah264enc`, `vah264lpenc`, `vaapih264enc`, `x264enc`, `openh264enc` | The raw caps before the encoder get `colorimetry=bt709` (`colour.gst_caps`), for example `video/x-raw,format=NV12,colorimetry=bt709`, so `videoconvert` or `vapostproc` converts with it | The encoder writes the caps' colorimetry into the stream (openh264 can't; the app's decoder keys cover it) |
+| GStreamer (GNOME, KDE): `vah264enc`, `vah264lpenc`, `vaapih264enc`, `nvh264enc`, `x264enc`, `openh264enc` | The raw caps before the encoder get `colorimetry=bt709` (`colour.gst_caps`), for example `video/x-raw,format=NV12,colorimetry=bt709`, so `videoconvert` or `vapostproc` converts with it | The encoder writes the caps' colorimetry into the stream (openh264 can't; the app's decoder keys cover it) |
 | xdph + `nvh264enc` (Hyprland on NVIDIA) | `glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12,colorimetry=bt709` | As above |
 | wf-recorder + `h264_vaapi` / `hevc_vaapi` | `-F scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv`, on the GPU | `-p colorspace=bt709 -p color_primaries=bt709 -p color_trc=bt709 -p color_range=tv` |
 | wf-recorder + `h264_nvenc` | NVENC takes RGB and converts by itself, following the codec options; no filter | The same four `-p` options |

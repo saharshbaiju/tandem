@@ -247,6 +247,25 @@ class PipelineTest(unittest.TestCase):
             "rate-control=cbr bitrate=8000 keyframe-period=15 max-bframes=0 "
             "cpb-length=17")
 
+    def test_nvenc_chain_converts_on_the_cpu_without_cuda_elements(self):
+        self.assertEqual(
+            gstreamer.encoder_chain("nvh264enc", 12000, 60, 60),
+            "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! nvh264enc "
+            "rc-mode=cbr bitrate=12000 gop-size=60 bframes=0 preset=p1")
+
+    def test_nvenc_chain_on_the_gpu(self):
+        elements = dict(self.ELEMENTS, cudaupload=(), cudaconvert=(),
+                        nvh264enc=("tune", "zerolatency", "rc-lookahead",
+                                   "vbv-buffer-size"))
+        with FakeInspect(elements):
+            self.assertEqual(
+                gstreamer.encoder_chain("nvh264enc", 12000, 60, 60),
+                "cudaupload ! cudaconvert ! video/x-raw(memory:CUDAMemory),"
+                "format=NV12,colorimetry=bt709 ! nvh264enc rc-mode=cbr "
+                "bitrate=12000 gop-size=60 bframes=0 preset=p1 "
+                "tune=ultra-low-latency zerolatency=true rc-lookahead=0 "
+                "vbv-buffer-size=400")
+
     def test_every_chain_feeds_a_420_format(self):
         for encoder in gstreamer.ENCODERS:
             with self.subTest(encoder=encoder):
@@ -255,7 +274,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_unknown_encoder_is_rejected(self):
         with self.assertRaises(ValueError):
-            gstreamer.encoder_chain("nvh264enc", 1, 1)
+            gstreamer.encoder_chain("v4l2h264enc", 1, 1)
 
     def test_build_pipeline(self):
         argv = gstreamer.build_pipeline(42, 2400, 1080, 12000, 30, "x264enc",
@@ -308,7 +327,8 @@ class SpawnPipelineTest(unittest.TestCase):
                                   "stdout": subprocess.DEVNULL,
                                   "stderr": subprocess.PIPE,
                                   "pass_fds": (write_fd,),
-                                  "start_new_session": True})
+                                  "start_new_session": True,
+                                  "env": gstreamer.gst_env()})
         with self.assertRaises(OSError):
             os.fstat(write_fd)              # our copy of the write end closed
 
@@ -354,3 +374,73 @@ class StopPipelineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HardwareEncoderEnvironmentTest(unittest.TestCase):
+    def test_a_decode_only_va_driver_is_left_out(self):
+        # LIBVA_DRIVER_NAME=nvidia (set for browser video decoding on NVIDIA
+        # setups) hid the AMD / Intel GPU's VA-API encoder.
+        env = gstreamer.gst_env({"LIBVA_DRIVER_NAME": "nvidia", "HOME": "/h"})
+        self.assertEqual(env, {"HOME": "/h"})
+
+    def test_a_driver_that_encodes_is_kept(self):
+        env = gstreamer.gst_env({"LIBVA_DRIVER_NAME": "i965"})
+        self.assertEqual(env, {"LIBVA_DRIVER_NAME": "i965"})
+
+    def test_probes_run_with_that_environment(self):
+        with FakeInspect({"x264enc": ()}), \
+                mock.patch.dict(os.environ, {"LIBVA_DRIVER_NAME": "nvidia"}):
+            gstreamer.gst_inspect("x264enc")
+            kwargs = gstreamer.subprocess.run.call_args.kwargs
+        self.assertNotIn("LIBVA_DRIVER_NAME", kwargs["env"])
+
+    def test_nvenc_is_tried_after_va_api_and_before_the_cpu(self):
+        order = gstreamer.ENCODERS
+        self.assertLess(order.index("vah264enc"), order.index("nvh264enc"))
+        self.assertLess(order.index("nvh264enc"), order.index("x264enc"))
+        self.assertNotIn("x264enc", gstreamer.HARDWARE_ENCODERS)
+
+
+class NoHardwareEncoderHintTest(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("LIBVA_DRIVER_NAME", None)
+
+    def test_nothing_to_say_without_an_amd_or_intel_gpu(self):
+        self.assertIsNone(gstreamer.no_hardware_encoder_hint(["nvidia"], set()))
+        self.assertIsNone(gstreamer.no_hardware_encoder_hint([], set()))
+
+    def test_amd_on_fedora_points_at_the_freeworld_driver(self):
+        hint = gstreamer.no_hardware_encoder_hint(["amdgpu"], {"fedora"})
+        self.assertIn("AMD GPU", hint)
+        self.assertIn("mesa-va-drivers-freeworld", hint)
+
+    def test_amd_on_opensuse_points_at_packman(self):
+        hint = gstreamer.no_hardware_encoder_hint(["amdgpu"],
+                                                  {"opensuse-tumbleweed",
+                                                   "opensuse", "suse"})
+        self.assertIn("Packman", hint)
+
+    def test_intel_elsewhere_gets_the_plain_advice(self):
+        hint = gstreamer.no_hardware_encoder_hint(["i915"], {"arch"})
+        self.assertIn("Intel GPU", hint)
+        self.assertNotIn("freeworld", hint)
+
+    def test_a_set_driver_name_is_mentioned(self):
+        os.environ["LIBVA_DRIVER_NAME"] = "nvidia"
+        hint = gstreamer.no_hardware_encoder_hint(["amdgpu", "nvidia"], set())
+        self.assertIn("LIBVA_DRIVER_NAME=nvidia", hint)
+
+    def test_gpu_drivers_from_sysfs(self):
+        import tempfile
+        root = tempfile.mkdtemp()
+        for card, driver in (("card0", "nvidia"), ("card1", "amdgpu")):
+            os.makedirs(f"{root}/class/drm/{card}/device")
+            os.makedirs(f"{root}/bus/{driver}", exist_ok=True)
+            os.symlink(f"{root}/bus/{driver}",
+                       f"{root}/class/drm/{card}/device/driver")
+        os.makedirs(f"{root}/class/drm/card1-eDP-1")       # a connector
+        self.assertEqual(gstreamer.gpu_kernel_drivers(root),
+                         ["nvidia", "amdgpu"])

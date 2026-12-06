@@ -27,16 +27,28 @@ class DepsTest(unittest.TestCase):
         self.assertTrue(all(row[3] for row in core._GSTREAMER_PIPELINE_ROWS))
 
     def test_gnome_rows_are_unchanged(self):
-        rows = core.DEPS["gnome"]
+        rows = [row for row in core.DEPS["gnome"] if row[3]]   # required
         self.assertEqual([row[0] for row in rows], GNOME_LABELS)
         packages = {row[0]: row[2] for row in rows}
         self.assertEqual(packages["python gi"],
                          {"arch": "python-gobject", "debian": "python3-gi",
-                          "fedora": "python3-gobject"})
+                          "fedora": "python3-gobject",
+                          "opensuse": "python3-gobject"})
         self.assertEqual(packages["H.264 encoder"]["fedora"],
                          "gstreamer1-plugin-openh264")
         self.assertEqual(rows[1][4], "talks to Mutter over D-Bus")
-        self.assertTrue(all(row[3] for row in rows))
+
+    def test_gnome_and_kde_also_ask_for_a_cpu_fallback_encoder(self):
+        # The "H.264 encoder" row passes with a GPU encoder alone; without
+        # a CPU encoder too, a GPU encoder that fails left no stream.
+        for backend in ("gnome", "kde"):
+            with self.subTest(backend=backend):
+                optional = [row for row in core.DEPS[backend] if not row[3]]
+                self.assertEqual(optional[0][0], "CPU encoder (fallback)")
+                self.assertEqual(optional[0][2]["debian"],
+                                 "gstreamer1.0-plugins-ugly")
+                self.assertLessEqual({row[0] for row in optional[1:]},
+                                     {"VA-API driver", "NVENC (GStreamer)"})
 
     def test_rows_have_the_documented_shape(self):
         for backend, rows in core.DEPS.items():
@@ -50,8 +62,10 @@ class DepsTest(unittest.TestCase):
     def test_check_dependencies_lists_backend_rows_then_common(self):
         with mock.patch.object(core, "distro", return_value="debian"):
             rows = core.check_dependencies("gnome")
-        self.assertEqual([row[0] for row in rows],
-                         GNOME_LABELS + ["openssl", "adb"])
+        labels = [row[0] for row in rows]
+        self.assertEqual(labels[:len(GNOME_LABELS) + 1],
+                         GNOME_LABELS + ["CPU encoder (fallback)"])
+        self.assertEqual(labels[-2:], ["openssl", "adb"])
         self.assertEqual(rows[0][1], "gstreamer1.0-tools")
 
     def test_unknown_backend_has_only_common_rows(self):

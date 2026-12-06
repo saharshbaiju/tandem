@@ -31,6 +31,7 @@ import update_check
 import backends
 import core
 import qr
+from backends import gstreamer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DAEMON = os.path.join(HERE, "tandemd.py")
@@ -110,6 +111,7 @@ MONITOR_SIZE_LINE = re.compile(r"(?:virtual monitor is now|starting at the "
                                r"last device's size) (\d+)x(\d+)")
 # Daemon log lines kept for the live view (all of them go to the log file).
 LOG_LINES_KEPT = 200
+ENCODING_LINE = gstreamer.ENCODING_LINE      # "encoding: x264enc on the CPU"
 
 
 class Stream:
@@ -131,6 +133,7 @@ class Stream:
         self.error = None
         self.touch_status = ""          # daemon's "touch input: ..." verdict
         self.monitor_size = None        # (w, h) once fitted to a phone
+        self.encoding = None            # ("x264enc", "CPU") once one runs
         self.notice = ""                # e.g. "port 5000 is used by …"
         self.stop = threading.Event()
         # True from start() until disconnect() removed the monitor. A daemon
@@ -242,6 +245,8 @@ class Stream:
             elif MONITOR_SIZE_LINE.search(line):
                 match = MONITOR_SIZE_LINE.search(line)
                 self.monitor_size = (int(match[1]), int(match[2]))
+            elif ENCODING_LINE.search(line):
+                self.encoding = ENCODING_LINE.search(line).groups()
             elif "touch input:" in line:
                 self.touch_status = line.split("touch input:", 1)[1].strip()
             elif "error:" in line:
@@ -278,6 +283,7 @@ class Stream:
         self.logs.clear()
         self.state = {"live": 0, "ever": False}
         self.touch_status = ""
+        self.encoding = None
         self.start()
 
     def disconnect(self, win=None):
@@ -452,6 +458,12 @@ def deps_screen(win, cfg):
                        "repo (enabled by default on Workstation).",
                        curses.color_pair(5))
                 row += 1
+            elif dist == "opensuse":
+                addstr(win, row, 2,
+                       "openSUSE: OpenH264 needs the openh264 repo (on by "
+                       "default in Tumbleweed); x264 is in Packman.",
+                       curses.color_pair(5))
+                row += 1
             if not core.system_python():
                 addstr(win, row, 2,
                        f"Note: running under {sys.executable}; distro packages "
@@ -478,6 +490,15 @@ def deps_screen(win, cfg):
             run_shell(win, cmd)
         elif c in (27, ord("q")):
             return
+
+
+def encoding_text(encoding):
+    """The live view's encoder note: "  x264enc on the CPU", or "" until the
+    daemon says which encoder runs."""
+    if not encoding:
+        return ""
+    name, where = encoding
+    return f"  {name} on the {where}"
 
 
 # --------------------------------------------------------------------------- #
@@ -884,7 +905,8 @@ def live_screen(win, stream):
             size = resolution_text(cfg, stream.monitor_size)
             addstr(win, 6, 2, f"Monitor : {size}@{cfg.fps}  "
                               f"side={cfg.side}  scale={cfg.scale}")
-            addstr(win, 7, 2, f"Stream  : h264 @ {cfg.bitrate()}  port {cfg.port}")
+            addstr(win, 7, 2, f"Stream  : h264 @ {cfg.bitrate()}  port {cfg.port}"
+                              + encoding_text(stream.encoding))
 
             # QR on the right when there's room, else below the text. Its width
             # depends on the payload (number of addresses, pairing key).

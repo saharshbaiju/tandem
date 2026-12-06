@@ -197,3 +197,21 @@ class LiveViewLogTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EncodingLineTest(unittest.TestCase):
+    """Every backend logs the same "encoding: ..." line once an encoder
+    runs, and the live view shows it next to the stream settings."""
+
+    def test_line_round_trips(self):
+        from backends import gstreamer
+        for name, gpu in (("vah264enc", True), ("x264enc", False),
+                          ("h264_vaapi", True), ("libx264", False)):
+            line = "tandemd: " + gstreamer.encoding_line(name, gpu)
+            match = tui.ENCODING_LINE.search(line)
+            self.assertEqual(match.groups(), (name, "GPU" if gpu else "CPU"))
+
+    def test_live_view_text(self):
+        self.assertEqual(tui.encoding_text(None), "")
+        self.assertEqual(tui.encoding_text(("x264enc", "CPU")),
+                         "  x264enc on the CPU")

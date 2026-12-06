@@ -17,10 +17,10 @@ ssh, say), the Hyprland backend is still picked.
 To override the detected backend, use *Configure → Desktop backend* in the TUI,
 or the `--backend` option on the daemon. The TUI's **Dependencies** screen shows
 exactly what is missing for your distribution and backend. Press `i` to install
-it with pacman, apt or dnf. CachyOS, EndeavourOS, Manjaro and other Arch
-derivatives use the Arch package names, Kubuntu, KDE neon and Linux Mint the
-Debian ones. On other distributions (openSUSE, for example) the screen lists
-the packages and you install them yourself.
+it with pacman, apt, dnf or zypper. CachyOS, EndeavourOS, Manjaro and other
+Arch derivatives use the Arch package names, Kubuntu, KDE neon and Linux Mint
+the Debian ones, and openSUSE Tumbleweed, Slowroll and Leap their own. On other
+distributions the screen lists the packages and you install them yourself.
 
 ---
 
@@ -220,24 +220,50 @@ sudo apt install adb                       # optional
 - Choose the **Plasma (Wayland)** session on the login screen. Kubuntu 24.04
   still offers *Plasma (X11)*, which does not work: the TUI says so.
 
-## openSUSE and other distributions
+## openSUSE (Tumbleweed, Slowroll and Leap)
 
-The installer and the Dependencies screen know the package names for Arch,
-Fedora and Debian/Ubuntu (and their derivatives). Elsewhere they list what is
-missing by its Arch name, and you install the equivalent yourself. For KDE
-Plasma that is `kscreen-doctor`, a C compiler, `pkg-config`, `wayland-scanner`
-and the libwayland-client headers, `gst-launch-1.0` with the PipeWire, base,
-bad and an H.264 encoder plugin (x264 or OpenH264), and `openssl`. On openSUSE
-Tumbleweed with Plasma 6 those packages are:
+openSUSE is detected (from `ID_LIKE=suse` in `/etc/os-release`), so the
+installer and the Dependencies screen install with `zypper` and use
+openSUSE's package names. By hand, for KDE Plasma 6:
 
 ```bash
 sudo zypper install libkscreen6-plugin gcc pkgconf-pkg-config wayland-devel \
     gstreamer-utils gstreamer-plugin-pipewire gstreamer-plugins-base \
-    gstreamer-plugins-bad gstreamer-plugin-openh264 openssl
+    gstreamer-plugins-bad openssl
+sudo zypper install android-tools          # optional
 ```
 
-openSUSE's own repositories have no x264; `gstreamer-plugin-openh264` (or x264
-from Packman) provides the encoder.
+For GNOME, `python3-gobject` instead of the first four (`libkscreen6-plugin`
+to `wayland-devel`). For Hyprland, `hyprland wf-recorder`.
+
+- `kscreen-doctor` is in `libkscreen6-plugin`, and `gst-launch-1.0` in
+  `gstreamer-utils`.
+- The CPU encoder is OpenH264. It is built into `gstreamer-plugins-bad`, and
+  its library comes from the **openh264** repository
+  (`codecs.opensuse.org/openh264`), which Tumbleweed enables by default.
+  openSUSE's own repositories have no x264; it is in Packman.
+- openSUSE's Mesa has H.264 *encoding* switched off, like Fedora's. For
+  hardware encoding on AMD or Intel, install Mesa (with `Mesa-libva`) from
+  Packman. Tandem's log says so when it falls back to the CPU. NVIDIA GPUs use
+  NVENC from `gstreamer-plugins-bad`.
+- **Firewall:** firewalld is on by default and its `public` zone doesn't open
+  port 5000, so Wi-Fi and USB tethering need it opened: press `f` in the live
+  view (it runs `firewall-cmd` with sudo). openSUSE's polkit rules ask for the
+  root password for every firewalld query, even a read-only one. Tandem
+  therefore never asks firewalld when polkit would want a password (it checks
+  first with `pkcheck`, which never prompts) and reads the saved zone in
+  `/etc/firewalld` instead. Tandem 0.9.2 and older put up a password dialog
+  each time the TUI started (issue #14). A USB cable with USB debugging doesn't go
+  through the firewall.
+
+## Other distributions
+
+The installer and the Dependencies screen know the package names for Arch,
+Fedora, Debian/Ubuntu, openSUSE and their derivatives. Elsewhere they list what
+is missing by its Arch name, and you install the equivalent yourself. For KDE
+Plasma that is `kscreen-doctor`, a C compiler, `pkg-config`, `wayland-scanner`
+and the libwayland-client headers, `gst-launch-1.0` with the PipeWire, base,
+bad and an H.264 encoder plugin (x264 or OpenH264), and `openssl`.
 
 ---
 
@@ -486,9 +512,11 @@ phone's vendor. The pairing QR code then includes that address.
 | The phone shows two apps, *Screen Extender* and *Tandem* | Screen Extender (`com.archextender`, amVD 0.4 or older) is a separate app from Tandem (`io.github.saharshbaiju.tandem`, 0.5 and later), so one cannot replace the other. Uninstall Screen Extender. See [RELEASING.md](RELEASING.md#names) |
 | Phone: *"reachable, but Tandem isn't running"* | Start it in the TUI (`tandem`, then Start Tandem). Check the daemon log in the live view |
 | Live view: *"port 5000 is used by …; Tandem now uses port 5001"* | Another program, often a Flask or development server whose default is port 5000, already listens on Tandem's port. Tandem never stops other programs. It moves to the next free port, saves the choice in `~/.config/tandem/config.json`, and puts the new port in the QR code. Scan the QR code once more. The port then stays the same. A leftover Tandem daemon on the port is stopped instead, so the port does not change. To pick a port yourself, use Configure → Port |
-| Phone: *"Couldn't reach …"* | The live view's **connection checks** explain why. *Firewall … press f* opens TCP 5000. Detection works without root for ufw, firewalld, nftables and iptables. On Arch, the stock `/etc/nftables.conf` drops everything except SSH once `nftables.service` is enabled. Pressing `f` adds a runtime rule. To keep it, add `tcp dport 5000 accept` to the file. For *USB cable*, use either **USB tethering**, which needs no developer options, or **USB debugging**, which needs adb installed and "Allow USB debugging" accepted. With tethering, the PC must get an IP address from the phone. NetworkManager does this. Minimal Hyprland setups that use only iwd or systemd-networkd may not, so the check offers **u**. That runs `nmcli device connect`, writes a persistent systemd-networkd `.network` file that matches the tether drivers, or uses `dhcpcd`. Tethering goes through the firewall like Wi-Fi does. adb does not. Rescan the QR code after fixing the problem. If you are on the same Wi-Fi and still cannot connect, guest, campus and hotel networks often isolate clients. Use the cable, or the phone's hotspot |
+| Phone: *"Couldn't reach …"* | The live view's **connection checks** explain why. *Firewall … press f* opens TCP 5000. Detection works without root, and without a password prompt, for ufw, firewalld, nftables and iptables. Where polkit would ask for a password to read firewalld (openSUSE), Tandem reads the saved zone instead and says *may block* when the port isn't in it. On Arch, the stock `/etc/nftables.conf` drops everything except SSH once `nftables.service` is enabled. Pressing `f` adds a runtime rule. To keep it, add `tcp dport 5000 accept` to the file. For *USB cable*, use either **USB tethering**, which needs no developer options, or **USB debugging**, which needs adb installed and "Allow USB debugging" accepted. With tethering, the PC must get an IP address from the phone. NetworkManager does this. Minimal Hyprland setups that use only iwd or systemd-networkd may not, so the check offers **u**. That runs `nmcli device connect`, writes a persistent systemd-networkd `.network` file that matches the tether drivers, or uses `dhcpcd`. Tethering goes through the firewall like Wi-Fi does. adb does not. Rescan the QR code after fixing the problem. If you are on the same Wi-Fi and still cannot connect, guest, campus and hotel networks often isolate clients. Use the cable, or the phone's hotspot |
 | Phone: *"Connected, but no video arrived"* | The encoder failed. The daemon log in the live view shows `gst:` or wf-recorder errors. The whole log of the session is in `~/.local/state/tandem/tandemd.log` (the previous session's in `tandemd.log.1`); attach it to a bug report. Running `python3 tandemd.py … </dev/null` prints everything |
 | Daemon log: `encoder vah264lpenc can't be used: … offers no bitrate control (rate-control: cqp)` | The Intel GPU's VA driver can't limit the bitrate, usually because its HuC firmware isn't loaded (check `sudo dmesg \| grep -i huc`). Tandem uses the next encoder (`vaapih264enc`, then x264 or OpenH264 on the CPU), so the stream still works. For hardware encoding, make sure the HuC firmware loads: install your distribution's `linux-firmware`, and on Intel generations before Tiger Lake add `i915.enable_guc=2` to the kernel command line |
+| Picture soft while things move, high CPU use, or daemon log: `note: no hardware H.264 encoder on your AMD GPU …` | The CPU is encoding: the live view's *Stream* line says `… on the CPU`. The log line says why it couldn't use the GPU. Check `vainfo` (it should list `VAProfileH264Main : VAEntrypointEncSlice`), and install the VA-API driver the Dependencies screen lists. Fedora and openSUSE ship Mesa with H.264 encoding switched off: install `mesa-va-drivers-freeworld` from RPM Fusion (Fedora) or Mesa from Packman (openSUSE). After 0.9.2 a session-wide `LIBVA_DRIVER_NAME=nvidia` no longer hides the AMD or Intel encoder on GNOME and KDE, and NVIDIA GPUs encode with NVENC there too. On a slow CPU, a lower resolution in Configure or 30 fps lowers the load |
+| A password dialog for the firewall each time `tandem` starts (Tandem 0.9.2 and older, openSUSE) | polkit asked for the root password for Tandem's firewalld check. Update Tandem: it no longer queries firewalld when that needs a password (issue #14) |
 | Daemon log: `encoder … failed right after starting (exit code 1); trying the next one` | That encoder can't run on this system; the `gst:` line above says why. Tandem continues with the next one. To always start with a particular encoder, pick it in Configure → Encoder |
 | TUI: *"python gi [missing]"* even after installing `python3-gobject` or `python-gobject` | Another `python3`, from conda, miniconda, pyenv, a venv or Homebrew, comes first on `PATH`. Distribution packages go only into `/usr/bin/python3`. The launchers `tandem`, `start-tandem.sh` and `install.sh` always use `/usr/bin/python3`. To override this, set `TANDEM_PYTHON=…`. The Dependencies screen shows which interpreter it is running under |
 | `tandem`: `_curses.error: setupterm: could not find terminfo database` | The same cause. Conda's Python bundles its own ncurses, which does not look in `/usr/share/terminfo`. The launchers use the system Python, which avoids this. When you start the TUI directly with `python3 tui.py`, it also retries with the system terminfo directories, and then with `TERM=xterm-256color` |

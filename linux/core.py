@@ -4,8 +4,8 @@ core.py - shared config, detection and dependency logic for Tandem.
 Used by the TUI (tui.py). The streaming engine (tandemd.py) stays a standalone
 CLI that the TUI launches with explicit flags built from a Config here.
 
-Supported desktops (see backends/), on Arch, Fedora, Debian / Ubuntu and
-their derivatives (package names for each in DEPS):
+Supported desktops (see backends/), on Arch, Fedora, Debian / Ubuntu,
+openSUSE and their derivatives (package names for each in DEPS):
     Hyprland                      -> hyprland backend
     GNOME on Wayland              -> gnome backend
     KDE Plasma on Wayland         -> kde backend
@@ -205,7 +205,8 @@ def write_banner_file(cfg: Config, path: str = BANNER_PATH) -> None:
 # --------------------------------------------------------------------------- #
 
 def distro() -> str:
-    """'arch' / 'debian' (Ubuntu, Mint, Pop…) / 'fedora' / 'unknown'."""
+    """'arch' / 'debian' (Ubuntu, Mint, Pop…) / 'fedora' / 'opensuse'
+    (Tumbleweed, Leap, Slowroll) / 'unknown'."""
     ids = ""
     try:
         with open("/etc/os-release") as f:
@@ -215,7 +216,8 @@ def distro() -> str:
     except OSError:
         pass
     for key, name in (("arch", "arch"), ("fedora", "fedora"), ("rhel", "fedora"),
-                      ("ubuntu", "debian"), ("debian", "debian")):
+                      ("ubuntu", "debian"), ("debian", "debian"),
+                      ("opensuse", "opensuse"), ("suse", "opensuse")):
         if key in ids.split():
             return name
     return "unknown"
@@ -225,6 +227,7 @@ INSTALL_CMD = {
     "arch": ["sudo", "pacman", "-S", "--needed"],
     "debian": ["sudo", "apt", "install", "-y"],
     "fedora": ["sudo", "dnf", "install", "-y"],
+    "opensuse": ["sudo", "zypper", "install", "-y"],
 }
 
 
@@ -237,22 +240,34 @@ def _gst(element):
                         and gstreamer.gst_inspect(element))
 
 
-def _va_encode_driver():
-    """(VA driver name, {distro: package}) Hyprland would encode with, or None.
+def _va_encode_driver(any_gpu=False):
+    """(VA driver name, {distro: package}) to encode with, or None.
 
-    Only for Intel/AMD compositor GPUs; NVIDIA uses NVENC from its driver.
+    Only for Intel/AMD GPUs; NVIDIA uses NVENC from its driver. Hyprland
+    encodes on the GPU it renders on (zero-copy), so by default only that
+    one counts; GNOME and KDE (any_gpu) can encode on any GPU, so the first
+    Intel/AMD one counts, also on a laptop whose desktop runs on NVIDIA.
     """
-    card = hypr_backend.compositor_card()
-    node = hypr_backend.render_node(card) if card else None
-    va = hypr_backend.va_driver_for(node) if node else None
+    cards = ([os.path.basename(c) for c in sorted(glob.glob(
+                 "/sys/class/drm/card[0-9]*")) if "-" not in os.path.basename(c)]
+             if any_gpu else [hypr_backend.compositor_card()])
+    va = None
+    for card in filter(None, cards):
+        node = hypr_backend.render_node(card)
+        va = hypr_backend.va_driver_for(node) if node else None
+        if va:
+            break
     pkgs = {"iHD": {"arch": "intel-media-driver",
                     "debian": "intel-media-va-driver",
-                    "fedora": "libva-intel-media-driver"},
+                    "fedora": "libva-intel-media-driver",
+                    "opensuse": "intel-media-driver"},
             "i965": {"arch": "libva-intel-driver", "debian": "i965-va-driver",
-                     "fedora": "libva-intel-driver"},
+                     "fedora": "libva-intel-driver",
+                     "opensuse": "intel-vaapi-driver"},
             "radeonsi": {"arch": "libva-mesa-driver",
                          "debian": "mesa-va-drivers",
-                         "fedora": "mesa-va-drivers"}}.get(va)
+                         "fedora": "mesa-va-drivers",
+                         "opensuse": "Mesa-libva"}}.get(va)
     return (va, pkgs) if pkgs else None
 
 
@@ -272,21 +287,26 @@ _NVIDIA_ZERO_COPY = [
     ("xdg-desktop-portal-hyprland", _xdph_installed,
      {"arch": "xdg-desktop-portal-hyprland",
       "debian": "xdg-desktop-portal-hyprland",
-      "fedora": "xdg-desktop-portal-hyprland"}, False,
+      "fedora": "xdg-desktop-portal-hyprland",
+      "opensuse": "xdg-desktop-portal-hyprland"}, False,
      "NVIDIA: hands frames over on the GPU (no main-screen stutter)"),
     ("python gi", lambda: importlib.util.find_spec("gi") is not None,
      {"arch": "python-gobject", "debian": "python3-gi",
-      "fedora": "python3-gobject"}, False, "NVIDIA: talks to the portal"),
+      "fedora": "python3-gobject",
+      "opensuse": "python3-gobject"}, False, "NVIDIA: talks to the portal"),
     ("pipewiresrc", _gst("pipewiresrc"),
      {"arch": "gst-plugin-pipewire", "debian": "gstreamer1.0-pipewire",
-      "fedora": "pipewire-gstreamer"}, False, "NVIDIA: reads the portal stream"),
+      "fedora": "pipewire-gstreamer",
+      "opensuse": "gstreamer-plugin-pipewire"}, False, "NVIDIA: reads the portal stream"),
     ("glupload", _gst("glupload"),
      {"arch": "gst-plugins-base", "debian": "gstreamer1.0-gl",
-      "fedora": "gstreamer1-plugins-base"}, False,
+      "fedora": "gstreamer1-plugins-base",
+      "opensuse": "gstreamer-plugins-base"}, False,
      "NVIDIA: imports frames into the GPU colour converter"),
     ("nvh264enc", _gst("nvh264enc"),
      {"arch": "gst-plugins-bad", "debian": "gstreamer1.0-plugins-bad",
-      "fedora": "gstreamer1-plugins-bad-free"}, False,
+      "fedora": "gstreamer1-plugins-bad-free",
+      "opensuse": "gstreamer-plugins-bad"}, False,
      "NVIDIA: NVENC encoder for GPU frames"),
 ]
 
@@ -302,7 +322,8 @@ def _any_h264_encoder():
 def _python_gi(purpose, required=True):
     return ("python gi", lambda: importlib.util.find_spec("gi") is not None,
             {"arch": "python-gobject", "debian": "python3-gi",
-             "fedora": "python3-gobject"}, required, purpose)
+             "fedora": "python3-gobject",
+             "opensuse": "python3-gobject"}, required, purpose)
 
 
 # What every PipeWire backend needs to encode its virtual monitor with
@@ -310,24 +331,75 @@ def _python_gi(purpose, required=True):
 _GST_LAUNCH_ROW = (
     "gst-launch-1.0", _bin("gst-launch-1.0"),
     {"arch": "gstreamer", "debian": "gstreamer1.0-tools",
-     "fedora": "gstreamer1"}, True, "runs the capture/encode pipeline")
+     "fedora": "gstreamer1",
+     "opensuse": "gstreamer-utils"}, True, "runs the capture/encode pipeline")
 _GSTREAMER_ELEMENT_ROWS = [
     ("pipewiresrc", _gst("pipewiresrc"),
      {"arch": "gst-plugin-pipewire", "debian": "gstreamer1.0-pipewire",
-      "fedora": "pipewire-gstreamer"}, True, "reads the virtual monitor"),
+      "fedora": "pipewire-gstreamer",
+      "opensuse": "gstreamer-plugin-pipewire"}, True, "reads the virtual monitor"),
     ("videoconvert", _gst("videoconvert"),
      {"arch": "gst-plugins-base", "debian": "gstreamer1.0-plugins-base",
-      "fedora": "gstreamer1-plugins-base"}, True, "pixel format conversion"),
+      "fedora": "gstreamer1-plugins-base",
+      "opensuse": "gstreamer-plugins-base"}, True, "pixel format conversion"),
     ("h264parse", _gst("h264parse"),
      {"arch": "gst-plugins-bad", "debian": "gstreamer1.0-plugins-bad",
-      "fedora": "gstreamer1-plugins-bad-free"}, True,
+      "fedora": "gstreamer1-plugins-bad-free",
+      "opensuse": "gstreamer-plugins-bad"}, True,
      "H.264 framing (+ VA-API encoders)"),
     ("H.264 encoder", _any_h264_encoder,
      {"arch": "gst-plugins-ugly", "debian": "gstreamer1.0-plugins-ugly",
-      "fedora": "gstreamer1-plugin-openh264"}, True,
+      "fedora": "gstreamer1-plugin-openh264",
+      "opensuse": "gstreamer-plugins-bad"}, True,
      "x264 / openh264 (VA-API used automatically if present)"),
 ]
 _GSTREAMER_PIPELINE_ROWS = [_GST_LAUNCH_ROW] + _GSTREAMER_ELEMENT_ROWS
+
+
+def _gst_software_encoder():
+    return bool(shutil.which("gst-inspect-1.0")
+                and (gstreamer.gst_inspect("x264enc")
+                     or gstreamer.gst_inspect("openh264enc")))
+
+
+# The GPU encoder can be missing, refuse the session, or (on some drivers)
+# misbehave; a CPU encoder is what keeps the phone streaming then. The
+# "H.264 encoder" row above is satisfied by a GPU encoder alone, so this one
+# makes sure the fallback is there too.
+_GST_SOFTWARE_ENCODER_ROW = (
+    "CPU encoder (fallback)", _gst_software_encoder,
+    {"arch": "gst-plugins-ugly", "debian": "gstreamer1.0-plugins-ugly",
+     "fedora": "gstreamer1-plugin-openh264",
+     "opensuse": "gstreamer-plugins-bad"}, False,
+    "x264 / OpenH264: keeps streaming if the GPU encoder can't")
+
+
+def _va_driver_rows(any_gpu=True):
+    """The VA-API driver row for an AMD or Intel GPU, for every desktop:
+    hardware H.264 encoding, without which the CPU encodes. any_gpu: see
+    _va_encode_driver (False for Hyprland)."""
+    va = _va_encode_driver(any_gpu)
+    if not va:
+        return []
+    purpose = "hardware H.264 encode on Intel/AMD (else the CPU encodes)"
+    if va[0] == "radeonsi" and distro() == "fedora":
+        purpose += ("; Fedora's driver can't encode H.264: install "
+                    "mesa-va-drivers-freeworld from RPM Fusion")
+    elif va[0] == "radeonsi" and distro() == "opensuse":
+        purpose += ("; openSUSE's driver can't encode H.264: install "
+                    "Mesa-libva from Packman")
+    return [("VA-API driver", _va_driver_present(va[0]), va[1], False, purpose)]
+
+
+def _nvenc_rows():
+    """NVENC through GStreamer for GNOME and KDE on an NVIDIA GPU."""
+    if "nvidia" not in gstreamer.gpu_kernel_drivers():
+        return []
+    return [("NVENC (GStreamer)", _gst("nvh264enc"),
+             {"arch": "gst-plugins-bad", "debian": "gstreamer1.0-plugins-bad",
+              "fedora": "gstreamer1-plugins-bad-free",
+              "opensuse": "gstreamer-plugins-bad"}, False,
+             "hardware H.264 encode on NVIDIA (else the CPU encodes)")]
 
 
 def _kscreen_doctor_debian_package():
@@ -352,47 +424,56 @@ def _kwin_helper_tool(tool):
 # KDE: the KWin helper is compiled on first use (backends/kwin_helper.py).
 _KWIN_HELPER_BUILD_ROWS = [
     ("C compiler", _kwin_helper_tool("cc"),
-     {"arch": "gcc", "debian": "gcc", "fedora": "gcc"}, True,
+     {"arch": "gcc", "debian": "gcc", "fedora": "gcc",
+                                      "opensuse": "gcc"}, True,
      "builds the KWin helper (once, and after updates)"),
     ("pkg-config", _kwin_helper_tool("pkg-config"),
-     {"arch": "pkgconf", "debian": "pkgconf", "fedora": "pkgconf-pkg-config"},
+     {"arch": "pkgconf", "debian": "pkgconf", "fedora": "pkgconf-pkg-config",
+                                              "opensuse": "pkgconf-pkg-config"},
      True, "finds libwayland-client for the KWin helper build"),
     ("wayland-scanner", _kwin_helper_tool("wayland-scanner"),
-     {"arch": "wayland", "debian": "libwayland-bin", "fedora": "wayland-devel"},
+     {"arch": "wayland", "debian": "libwayland-bin", "fedora": "wayland-devel",
+                                                     "opensuse": "wayland-devel"},
      True, "generates the KWin helper's Wayland protocol code"),
     ("wayland-client headers", _kwin_helper_tool("wayland-client"),
-     {"arch": "wayland", "debian": "libwayland-dev", "fedora": "wayland-devel"},
+     {"arch": "wayland", "debian": "libwayland-dev", "fedora": "wayland-devel",
+                                                     "opensuse": "wayland-devel"},
      True, "libwayland-client for the KWin helper build"),
 ]
 
 # (label, check, {distro: package}, required, purpose)
 DEPS = {
     "hyprland": [
-        ("hyprctl", _bin("hyprctl"), {"arch": "hyprland"}, True,
+        ("hyprctl", _bin("hyprctl"), {"arch": "hyprland", "opensuse": "hyprland"}, True,
          "Hyprland compositor (must be running)"),
         ("wf-recorder", _bin("wf-recorder"),
-         {"arch": "wf-recorder", "debian": "wf-recorder", "fedora": "wf-recorder"},
+         {"arch": "wf-recorder", "debian": "wf-recorder", "fedora": "wf-recorder",
+                                                          "opensuse": "wf-recorder"},
          True, "headless capture + VA-API H.264 encode"),
         ("vainfo", _bin("vainfo"),
-         {"arch": "libva-utils", "debian": "vainfo", "fedora": "libva-utils"},
+         {"arch": "libva-utils", "debian": "vainfo", "fedora": "libva-utils",
+                                                     "opensuse": "libva-utils"},
          False, "VA-API capability detection"),
-    ] + ([("VA-API driver", _va_driver_present(_VA[0]), _VA[1], False,
-           "hardware H.264 encode on Intel/AMD (else x264 on the CPU)")]
-         if (_VA := _va_encode_driver()) else [])
+    ] + _va_driver_rows(any_gpu=False)
       + (_NVIDIA_ZERO_COPY if _hyprland_on_nvidia() else []),
     "gnome": [_GST_LAUNCH_ROW, _python_gi("talks to Mutter over D-Bus")]
-             + _GSTREAMER_ELEMENT_ROWS,
+             + _GSTREAMER_ELEMENT_ROWS + [_GST_SOFTWARE_ENCODER_ROW]
+             + _va_driver_rows() + _nvenc_rows(),
     "kde": [("kscreen-doctor", _bin("kscreen-doctor"),
              {"arch": "libkscreen", "debian": _kscreen_doctor_debian_package(),
-              "fedora": "libkscreen"}, True,
+              "fedora": "libkscreen",
+              "opensuse": "libkscreen6-plugin"}, True,
              "places and scales the phone's monitor")]
-           + _KWIN_HELPER_BUILD_ROWS + _GSTREAMER_PIPELINE_ROWS,
+           + _KWIN_HELPER_BUILD_ROWS + _GSTREAMER_PIPELINE_ROWS
+           + [_GST_SOFTWARE_ENCODER_ROW] + _va_driver_rows() + _nvenc_rows(),
     "common": [
         ("openssl", _bin("openssl"),
-         {"arch": "openssl", "debian": "openssl", "fedora": "openssl"}, True,
+         {"arch": "openssl", "debian": "openssl", "fedora": "openssl",
+                                                  "opensuse": "openssl"}, True,
          "creates the certificate that encrypts the stream"),
         ("adb", _bin("adb"),
-         {"arch": "android-tools", "debian": "adb", "fedora": "android-tools"},
+         {"arch": "android-tools", "debian": "adb", "fedora": "android-tools",
+                                                    "opensuse": "android-tools"},
          False, "phone size auto-match (needs USB debugging)"),
     ],
 }
@@ -549,11 +630,89 @@ def _port_in_ranges(port, items):
     return False
 
 
+# firewalld guards its D-Bus API with polkit and always lets polkit ask for a
+# password. Fedora lets a desktop session read the firewall freely; openSUSE
+# (and anyone with stricter rules) asks for the admin password on every
+# query, which would pop up a dialog each time the TUI starts and every few
+# seconds in the live view (issue #14). So: ask polkit first with pkcheck,
+# which never prompts, and only query firewalld when no password is needed.
+# Otherwise read the zone files, which are world-readable on every distro.
+FIREWALLD_READ_ACTIONS = ("org.fedoraproject.FirewallD1.info",         # default zone
+                          "org.fedoraproject.FirewallD1.config.info")  # its ports
+FIREWALLD_DIRS = ("/etc/firewalld", "/usr/lib/firewalld")
+
+
+def polkit_allows_silently(action: str) -> bool:
+    """True if polkit lets this process do `action` without asking for a
+    password. pkcheck without --allow-user-interaction never shows a dialog;
+    exit code 0 means authorized."""
+    if not shutil.which("pkcheck"):
+        return False
+    try:
+        return subprocess.run(
+            ["pkcheck", "--action-id", action, "--process", str(os.getpid())],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _firewalld_fix(port):
+    return ["sudo", "sh", "-c",
+            f"firewall-cmd --add-port={port}/tcp && "
+            f"firewall-cmd --permanent --add-port={port}/tcp"]
+
+
+def _firewalld_check(port):
+    """firewalld is running: is `port` open in the default zone?"""
+    fix = _firewalld_fix(port)
+    if all(polkit_allows_silently(a) for a in FIREWALLD_READ_ACTIONS):
+        try:
+            r = subprocess.run(["firewall-cmd", "--list-ports"],
+                               capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            r = None
+        if r is not None and r.returncode == 0:
+            if _port_in_ranges(port, r.stdout.split()):
+                return None     # e.g. Fedora Workstation opens 1025-65535
+            return {"name": "firewalld", "blocked": True, "fix": fix}
+    if _firewalld_zone_allows(port, FIREWALLD_DIRS):
+        return None
+    # The saved zone doesn't open the port (or couldn't be read). A port
+    # opened only until reboot doesn't show there, so: "may block".
+    return {"name": "firewalld", "blocked": None, "fix": fix}
+
+
+def _firewalld_zone_allows(port, dirs):
+    """True if firewalld's saved default zone opens `port`/tcp or accepts
+    everything (the trusted zone). Reads the config files, no D-Bus."""
+    zone = "public"
+    for d in dirs:
+        m = re.search(r"^\s*DefaultZone\s*=\s*(\S+)",
+                      _read(f"{d}/firewalld.conf") or "", re.M)
+        if m:
+            zone = m.group(1)
+            break
+    for d in dirs:
+        xml = _read(f"{d}/zones/{zone}.xml")
+        if xml is None:
+            continue
+        if re.search(r'<zone[^>]*\btarget="ACCEPT"', xml):
+            return True
+        ports = [f"{m.group(2)}/{m.group(1)}" for m in re.finditer(
+                     r'<port\s+protocol="(\w+)"\s+port="([\d-]+)"', xml)]
+        ports += [f"{m.group(1)}/{m.group(2)}" for m in re.finditer(
+                      r'<port\s+port="([\d-]+)"\s+protocol="(\w+)"', xml)]
+        return _port_in_ranges(port, ports)   # /etc overrides /usr/lib
+    return False
+
+
 def firewall_check(port: int):
     """A host firewall that may stop the phone reaching `port` over Wi-Fi /
-    USB tethering, or None. Works without root (reads configs, asks
-    firewalld over D-Bus). Returns {"name", "blocked": True|None (unknown),
-    "fix": argv to open the port (run with sudo)}. adb (127.0.0.1) is never
+    USB tethering, or None. Works without root and never asks for a password
+    (reads configs; asks firewalld only where polkit allows that silently).
+    Returns {"name", "blocked": True|None (unknown), "fix": argv to open the
+    port (run with sudo)}. adb (127.0.0.1) is never
     affected: firewalls accept loopback."""
     conf = _read("/etc/ufw/ufw.conf") or ""
     if re.search(r"^\s*ENABLED\s*=\s*yes", conf, re.M):
@@ -562,26 +721,8 @@ def firewall_check(port: int):
             return None
         return {"name": "ufw", "blocked": True if rules is not None else None,
                 "fix": ["sudo", "ufw", "allow", f"{port}/tcp"]}
-    if shutil.which("firewall-cmd"):
-        try:
-            st = subprocess.run(["firewall-cmd", "--state"], capture_output=True,
-                                text=True, timeout=5).stdout.strip()
-        except Exception:
-            st = ""
-        if st == "running":
-            fix = ["sudo", "sh", "-c",
-                   f"firewall-cmd --add-port={port}/tcp && "
-                   f"firewall-cmd --permanent --add-port={port}/tcp"]
-            try:
-                r = subprocess.run(["firewall-cmd", "--list-ports"],
-                                   capture_output=True, text=True, timeout=5)
-            except Exception:
-                r = None
-            if r is None or r.returncode != 0:
-                return {"name": "firewalld", "blocked": None, "fix": fix}
-            if _port_in_ranges(port, r.stdout.split()):
-                return None     # e.g. Fedora Workstation opens 1025-65535
-            return {"name": "firewalld", "blocked": True, "fix": fix}
+    if shutil.which("firewall-cmd") and _active("firewalld"):
+        return _firewalld_check(port)
     rule = f"tcp dport {port} accept"
     if _active("nftables"):
         conf = _read("/etc/nftables.conf") or ""
