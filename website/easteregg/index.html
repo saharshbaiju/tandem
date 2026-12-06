@@ -147,7 +147,8 @@
       <p class="pin"><b>Pinned</b> Be kind. Links are off. Made by the dev of <a href="../">Tandem</a>.</p>
       <ol class="msgs" id="msgs" aria-live="polite"></ol>
       <form class="say" id="sayForm" autocomplete="off">
-        <input id="sayInput" maxlength="200" placeholder="Say something festive" aria-label="Message" enterkeyhint="send">
+        <ul class="mentions" id="mentionList" role="listbox" aria-label="Ping someone" hidden></ul>
+        <input id="sayInput" maxlength="200" placeholder="Say something festive, @name to ping" aria-label="Message" enterkeyhint="send">
         <button type="submit">SEND</button>
       </form>
     </section>

@@ -1425,16 +1425,20 @@ function nameColor(name) {
 
 function addMessage(m, quiet) {
   if (msgs.querySelector(`[data-id="${m.id}"]`)) return;
-  if (!quiet && m.username !== S.me?.username) sfx('msg');
+  if (!quiet && m.username !== S.me?.username && !mentionsMe(m.body)) sfx('msg');
   const nearBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 60;
   const li = document.createElement('li');
   li.dataset.id = m.id;
   const who = document.createElement('span');
   who.className = 'who'; who.textContent = m.username; who.style.color = nameColor(m.username);
+  who.onclick = () => mentionInsert(m.username);
   const body = document.createElement('span');
-  body.textContent = m.body;
+  const pinged = renderBody(body, m.body) && S.me && m.username.toLowerCase() !== S.me.username.toLowerCase();
+  if (pinged) li.classList.add('pinged');
   li.title = new Date(m.created_at).toLocaleString();
   li.append(who, body);
+  seenNames.add(m.username);
+  if (pinged && !quiet) pingMe(m);
   if (S.me?.is_admin && api.live) {
     const del = document.createElement('button');
     del.className = 'del'; del.type = 'button'; del.textContent = 'delete';
@@ -1459,6 +1463,117 @@ function confirmBan(name) {
   return false;
 }
 
+/* ---------------------------------------------------------- @mentions */
+// "@name" in a message pings that player: highlighted, a ping sound, the
+// Chat tab badge, and a notification if the tab is in the background.
+
+const MENTION = /@([A-Za-z0-9_]{3,16})(?![A-Za-z0-9_])/g;
+const seenNames = new Set();
+const mentionsMe = text => !!S.me && [...text.matchAll(MENTION)].some(x => x[1].toLowerCase() === S.me.username.toLowerCase());
+
+// Writes the text with @names styled; returns whether it mentions me.
+function renderBody(el, text) {
+  let last = 0, me = false;
+  for (const x of text.matchAll(MENTION)) {
+    el.append(text.slice(last, x.index));
+    const s = document.createElement('span');
+    s.className = 'mention'; s.textContent = x[0];
+    if (S.me && x[1].toLowerCase() === S.me.username.toLowerCase()) { s.classList.add('me'); me = true; }
+    el.append(s);
+    last = x.index + x[0].length;
+  }
+  el.append(text.slice(last));
+  return me;
+}
+
+const lastPingFrom = new Map();
+let pingsWhileHidden = 0;
+const baseTitle = document.title;
+function pingMe(m) {
+  const t = now();
+  if (t - (lastPingFrom.get(m.username) || 0) < 10000) return;   // one ping per sender per 10 s
+  lastPingFrom.set(m.username, t);
+  sfx('ping');
+  if (!isChatVisible()) { $('#chatBadge').hidden = false; $('#chatBadge').textContent = '@'; $('#chatBadge').classList.add('ping'); }
+  if (document.hidden) {
+    pingsWhileHidden++;
+    document.title = `(${pingsWhileHidden}) @${m.username} pinged you · ${baseTitle}`;
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const opts = { body: `${m.username}: ${m.body}`.slice(0, 140), tag: 'ping', data: { url: location.href }, icon: '../favicon.png' };
+      navigator.serviceWorker?.getRegistration().then(r => r ? r.showNotification('You were pinged in Pixel Party', opts) : new Notification('You were pinged in Pixel Party', opts)).catch(() => {});
+    }
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pingsWhileHidden = 0; document.title = baseTitle; } });
+
+// Tap a name in the chat to ping them back
+function mentionInsert(name) {
+  if (S.me && name.toLowerCase() === S.me.username.toLowerCase()) return;
+  const input = $('#sayInput');
+  const pre = input.value && !input.value.endsWith(' ') ? input.value + ' ' : input.value;
+  input.value = `${pre}@${name} `;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+// Autocomplete after typing "@"
+let painterNames = null, mentionPick = 0;
+const mentionList = $('#mentionList');
+async function knownNames() {
+  if (!painterNames) {
+    painterNames = [];
+    try { painterNames = (await api.credits()).map(([u]) => u); } catch {}
+    setTimeout(() => { painterNames = null; }, 60000);
+  }
+  return [...new Set([...seenNames, ...painterNames])];
+}
+function mentionToken() {
+  const input = $('#sayInput'), upto = input.value.slice(0, input.selectionStart);
+  const m = /(?:^|\s)@([A-Za-z0-9_]{0,16})$/.exec(upto);
+  return m ? { q: m[1], start: upto.length - m[1].length - 1 } : null;
+}
+async function updateMentions() {
+  const tok = mentionToken();
+  if (!tok) return closeMentions();
+  const q = tok.q.toLowerCase(), me = S.me?.username.toLowerCase();
+  const names = (await knownNames()).filter(n => n.toLowerCase() !== me && n.toLowerCase().startsWith(q))
+    .sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, 5);
+  if (!names.length || mentionToken()?.q !== tok.q) return closeMentions();
+  mentionPick = Math.min(mentionPick, names.length - 1);
+  mentionList.replaceChildren(...names.map((n, i) => {
+    const li = document.createElement('li');
+    li.textContent = '@' + n; li.style.color = nameColor(n);
+    li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === mentionPick);
+    li.addEventListener('pointerdown', e => { e.preventDefault(); chooseMention(n); });
+    return li;
+  }));
+  mentionList.hidden = false;
+}
+function closeMentions() { mentionList.hidden = true; mentionPick = 0; }
+function chooseMention(name) {
+  const input = $('#sayInput'), tok = mentionToken();
+  if (!tok) return;
+  const after = input.value.slice(input.selectionStart).replace(/^[A-Za-z0-9_]*/, '');
+  input.value = input.value.slice(0, tok.start) + '@' + name + ' ' + after.replace(/^\s/, '');
+  const at = tok.start + name.length + 2;
+  input.setSelectionRange(at, at);
+  closeMentions();
+}
+$('#sayInput').addEventListener('input', () => { mentionPick = 0; updateMentions(); });
+$('#sayInput').addEventListener('blur', () => setTimeout(closeMentions, 100));
+$('#sayInput').addEventListener('keydown', e => {
+  if (mentionList.hidden) return;
+  const items = [...mentionList.children];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    mentionPick = (mentionPick + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+    items.forEach((li, i) => li.setAttribute('aria-selected', i === mentionPick));
+  } else if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault(); e.stopPropagation();
+    chooseMention(items[mentionPick].textContent.slice(1));
+  } else if (e.key === 'Escape') { e.preventDefault(); closeMentions(); }
+});
+
 function isChatVisible() {
   return matchMedia('(min-width: 960px)').matches || $('#chatSheet').classList.contains('open');
 }
@@ -1479,7 +1594,7 @@ $('#sayForm').addEventListener('submit', async e => {
 function openSheet(id) {
   $$('.sheet').forEach(s => s.classList.toggle('open', s.dataset.sheetId === id));
   $('#scrim').hidden = !id || matchMedia('(min-width: 960px)').matches;
-  if (id === 'chat') { unread = 0; $('#chatBadge').hidden = true; msgs.scrollTop = msgs.scrollHeight; }
+  if (id === 'chat') { unread = 0; $('#chatBadge').hidden = true; $('#chatBadge').classList.remove('ping'); msgs.scrollTop = msgs.scrollHeight; }
 }
 $$('.tab').forEach(t => t.onclick = () => openSheet(t.dataset.sheet));
 $$('[data-close-sheet]').forEach(b => b.onclick = () => openSheet(null));
