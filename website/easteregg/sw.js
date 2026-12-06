@@ -13,7 +13,7 @@ self.addEventListener('push', e => {
     body: String(d.body || '').slice(0, 200),
     icon: '../assets/apple-touch-icon.png',
     badge: '../favicon.png',
-    tag: d.tag === 'nudge' ? 'nudge' : 'wish',
+    tag: ['nudge', 'announce'].includes(d.tag) ? d.tag : 'wish',
     data: { url },
   }));
 });

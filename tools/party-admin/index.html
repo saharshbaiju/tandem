@@ -146,6 +146,12 @@
         <button class="btn gold" id="nudgeBtn">SEND NUDGE</button>
       </div>
       <p class="muted">A nudge only goes to people who haven't painted for 2 days, at most 3 per person and 3 days apart. {name} becomes their name.</p>
+      <div class="row">
+        <input id="annTitle" class="grow" maxlength="60" placeholder="Announcement title, e.g. The board just got bigger!">
+        <input id="annBody" class="grow" maxlength="160" placeholder="Message, e.g. 4x the space. Come claim a corner, {name}.">
+        <button class="btn gold" id="annBtn">SEND TO EVERYONE</button>
+      </div>
+      <p class="muted">An announcement goes to everyone who said yes, right away. Use it sparingly: too many and people turn notifications off.</p>
       <div class="row"><button class="btn red" id="wishAll">SEND THE NEW YEAR WISH TO EVERYONE NOW</button><span class="muted">Normally the scheduled job does this at midnight.</span></div>
       <p class="log" id="pushLog"></p>
     </section>
@@ -377,6 +383,11 @@ const pushLog = r => { $('#pushLog').textContent = `${r.kind}: ${r.targets} peop
 $('#testWish').onclick = async () => { const n = $('#testName').value.trim(); if (!n) return toast('Type your own player name.', true); try { pushLog(await pushCall({ kind: 'wish', only: n })); } catch (e) { toast(e.message, true); } };
 armed($('#nudgeBtn'), 'CONFIRM NUDGE', async () => { pushLog(await pushCall({ kind: 'nudge', title: $('#nudgeTitle').value, body: $('#nudgeBody').value })); refreshStats(); });
 armed($('#wishAll'), 'REALLY SEND TO EVERYONE?', async () => { pushLog(await pushCall({ kind: 'wish' })); });
+armed($('#annBtn'), 'CONFIRM: SEND TO ALL', async () => {
+  const title = $('#annTitle').value.trim(), body = $('#annBody').value.trim();
+  if (!title || !body) throw new Error('Write a title and a message first.');
+  pushLog(await pushCall({ kind: 'announce', title, body }));
+});
 
 /* ---------------------------------------------------------------- start */
 
