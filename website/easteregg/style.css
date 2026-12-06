@@ -160,6 +160,14 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 .reticle.pick { border-color: var(--gold); }
 
 .hud { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; pointer-events: none; }
+/* people online: in the header on desktop, on the board everywhere else */
+.chip.people { display: none; align-items: center; gap: 6px; }
+.chip.people svg { width: 10px; height: 10px; color: var(--gold); }
+.chip.people b { font-weight: 600; }
+@media (max-width: 959px) {
+  .chip.people { display: inline-flex; }
+  .bar .online { display: none; }
+}
 .chip {
   background: #000; border: 2px solid var(--line-hi);
   padding: 4px 8px; font-size: 12px; white-space: nowrap;
@@ -252,6 +260,7 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 .zoom button:disabled { opacity: .35; cursor: default; border-color: var(--line-hi); color: inherit; }
 .wish { width: min(460px, calc(100vw - 16px)); text-align: center; padding: calc(var(--band) + 20px) 22px 22px; position: relative; }
 .wish::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: var(--band); background: var(--knit) repeat-x var(--knit-x, 0px) top / 128px var(--band); image-rendering: pixelated; }
+.wish .sprite { display: block; margin: 0 auto; }
 .wish .px { color: var(--gold); font-size: 18px; margin: 10px 0; }
 .wish p { margin: 0 0 16px; }
 .wish-actions { display: grid; gap: 8px; }
