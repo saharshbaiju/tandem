@@ -269,6 +269,8 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 .wish-x { position: absolute; top: calc(var(--band) + 8px); right: 8px; }
 .push-card .push-text { margin: 6px 0 10px; font-size: 13px; }
 .push-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.push-actions .btn.gold { border-color: #000; }
+.push-actions .btn.ghost { background: #fff; color: #000; border-color: #000; }
 .painters { width: min(440px, calc(100vw - 16px)); }
 .painters-count { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 .painters-search { width: 100%; height: 40px; padding: 0 10px; background: #000; border: 2px solid var(--line-hi); font-size: 16px; }

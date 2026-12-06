@@ -211,12 +211,13 @@ from anon, authenticated;
 revoke select on public.push_subs, public.ip_hits, public.reserved_names, public.pixel_log, public.players,
   public.party_settings, public.blocked_words from anon, authenticated;
 
--- Live updates for the board and the chat.
+-- Live updates for the chat, votes, locks and board resets. Pixels are not
+-- sent one by one: see "Batched pixel updates" at the end of this file.
 do $$
 begin
-  if not exists (select 1 from pg_publication_tables
-                 where pubname = 'supabase_realtime' and tablename = 'pixels') then
-    alter publication supabase_realtime add table public.pixels;
+  if exists (select 1 from pg_publication_tables
+             where pubname = 'supabase_realtime' and tablename = 'pixels') then
+    alter publication supabase_realtime drop table public.pixels;
   end if;
   if not exists (select 1 from pg_publication_tables
                  where pubname = 'supabase_realtime' and tablename = 'messages') then
@@ -1014,3 +1015,102 @@ end $$;
 -- Credits for the README once the canvas freezes:
 --   select username, pixels_placed from public.players
 --   where pixels_placed > 0 and not banned order by pixels_placed desc;
+
+
+-- ------------------------------------------------- batched pixel updates --
+-- Sending every pixel to every visitor costs (pixels x visitors) realtime
+-- messages. Instead a trigger notes which squares changed and sends them as
+-- one broadcast on the 'party' channel once 4 changes are waiting. Fewer than
+-- 4 (a quiet board) go out after waiting 2 seconds, from a job that runs
+-- every 2 seconds. Nothing changed: nothing is sent.
+-- Needs pg_cron (Database -> Extensions; this turns it on if it can).
+
+create extension if not exists pg_cron;
+
+create table if not exists public.pixel_changes (
+  id bigserial primary key,
+  x  smallint not null,
+  y  smallint not null,
+  at timestamptz not null default clock_timestamp()
+);
+alter table public.pixel_changes add column if not exists at timestamptz not null default clock_timestamp();
+alter table public.pixel_changes enable row level security;   -- no policies: nobody reads it directly
+revoke all on public.pixel_changes from anon, authenticated;
+
+create or replace function public._note_pixel_change()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if tg_op = 'DELETE' then insert into pixel_changes (x, y) values (old.x, old.y);
+  else insert into pixel_changes (x, y) values (new.x, new.y);
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists pixels_note_change on public.pixels;
+create trigger pixels_note_change after insert or update or delete on public.pixels
+  for each row execute function public._note_pixel_change();
+
+-- Sends one batch: [[x, y, colour or -1 if cleared, painter], ...]. A huge
+-- change (an admin clear or roll-back) sends {"resync": true} instead.
+create or replace function public.flush_pixel_changes()
+returns int
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_max bigint;
+  v_n int;
+  v_cells jsonb;
+begin
+  select max(id) into v_max from pixel_changes;
+  if v_max is null then return 0; end if;                    -- nothing new: send nothing
+  if not pg_try_advisory_xact_lock(727027) then return 0; end if;
+  select count(*) into v_n from (select distinct x, y from pixel_changes where id <= v_max) d;
+  if v_n > 2000 then
+    perform realtime.send(jsonb_build_object('resync', true), 'px', 'party', false);
+  else
+    select coalesce(jsonb_agg(jsonb_build_array(c.x, c.y, coalesce(p.color, -1), p.username)), '[]'::jsonb)
+      into v_cells
+      from (select distinct x, y from pixel_changes where id <= v_max) c
+      left join pixels p on p.x = c.x and p.y = c.y;
+    perform realtime.send(jsonb_build_object('c', v_cells), 'px', 'party', false);
+  end if;
+  delete from pixel_changes where id <= v_max;
+  return v_n;
+end $$;
+revoke all on function public.flush_pixel_changes() from public, anon, authenticated;
+
+-- 4 changes waiting: send them now
+create or replace function public._flush_at_four()
+returns trigger
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if (select count(*) from pixel_changes) >= 4 then perform flush_pixel_changes(); end if;
+  return null;
+end $$;
+revoke all on function public._flush_at_four() from public, anon, authenticated;
+drop trigger if exists pixel_changes_flush on public.pixel_changes;
+create trigger pixel_changes_flush after insert on public.pixel_changes
+  for each statement execute function public._flush_at_four();
+
+-- fewer than 4, but waiting 2 seconds already: send them anyway
+create or replace function public.flush_stale_pixel_changes()
+returns int
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if exists (select 1 from pixel_changes where at < clock_timestamp() - interval '2 seconds') then
+    return flush_pixel_changes();
+  end if;
+  return 0;
+end $$;
+revoke all on function public.flush_stale_pixel_changes() from public, anon, authenticated;
+revoke all on function public._note_pixel_change() from public, anon, authenticated;
+
+-- The 2-second safety net (re-running this file just updates the job), and an hourly
+-- tidy-up of the job's own run log so it doesn't grow forever.
+select cron.schedule('pixel-flush', '2 seconds', 'select public.flush_stale_pixel_changes()');
+select cron.schedule('pixel-flush-tidy', '17 * * * *',
+  $$delete from cron.job_run_details where end_time < now() - interval '1 hour'$$);

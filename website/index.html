@@ -944,6 +944,30 @@ footer { background: var(--black); }
   background: none; border: 0; color: var(--gray-1); font-size: 20px; line-height: 1; cursor: pointer;
 }
 .party-pop .pp-x:hover { color: var(--white); }
+.nav-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.nav-party {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 8px;
+  background: #B3121A; color: #fff; text-decoration: none; border: 0;
+  font: 600 13px/1 var(--text); letter-spacing: -.01em; white-space: nowrap;
+  box-shadow: 3px 3px 0 #F5B800; transition: transform .12s, box-shadow .12s;
+}
+.nav-party:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #F5B800; }
+.nav-party:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #F5B800; }
+.nav-party .np-tree { width: 12px; height: 16px; flex: none; shape-rendering: crispEdges; }
+.nav-party .np-live { background: #F5B800; color: #000; font: 700 9px/1 var(--text); letter-spacing: .06em; padding: 3px 4px; }
+.nav-party .np-live::before { content: ""; display: inline-block; width: 5px; height: 5px; background: #000; margin-right: 4px; vertical-align: 1px; animation: np-blink 1.2s steps(1) infinite; }
+.nav-party .np-live.done::before { display: none; }
+@keyframes np-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .nav-party .np-live::before { animation: none; } }
+@media (max-width: 600px) { .nav-party .np-name { display: none; } .nav-left { gap: 10px; } }
+@media (max-width: 400px) {
+  .nav-left { gap: 8px; }
+  .nav ul { gap: 12px !important; }
+  .nav-party { padding: 0 7px; gap: 5px; height: 28px; }
+  .nav-party .np-live { font-size: 0; padding: 3px; }
+  .nav-party .np-live::before { margin: 0; }
+}
+@media (max-width: 340px) { .nav ul li:has(.nav-chai) { display: none; } }
 @media (max-width: 700px) { .party-pop { left: 16px; right: 16px; width: auto; bottom: 14px; } }
 @media (prefers-reduced-motion: reduce) { .party-pop, .party-pop.show { transition: none; } }
 
@@ -989,7 +1013,10 @@ footer { background: var(--black); }
   })();
 </script>
 <nav class="nav" aria-label="Main">
-  <a class="wordmark" href="#top">Tandem</a>
+  <div class="nav-left">
+    <a class="wordmark" href="#top">Tandem</a>
+    <a class="nav-party" id="navParty" href="easteregg/" aria-label="Pixel Party: the live New Year canvas"><svg class="np-tree" viewBox="0 0 12 16" aria-hidden="true"><rect x="5" y="0" width="2" height="1" fill="#F5B800"/><rect x="4" y="1" width="4" height="1" fill="#F5B800"/><rect x="5" y="2" width="2" height="1" fill="#F5B800"/><rect x="5" y="3" width="2" height="1" fill="#1F8A4C"/><rect x="4" y="4" width="4" height="1" fill="#1F8A4C"/><rect x="3" y="5" width="6" height="1" fill="#1F8A4C"/><rect x="4" y="6" width="4" height="1" fill="#1F8A4C"/><rect x="3" y="7" width="6" height="1" fill="#1F8A4C"/><rect x="2" y="8" width="8" height="1" fill="#1F8A4C"/><rect x="3" y="9" width="6" height="1" fill="#1F8A4C"/><rect x="2" y="10" width="8" height="1" fill="#1F8A4C"/><rect x="1" y="11" width="10" height="1" fill="#1F8A4C"/><rect x="0" y="12" width="12" height="1" fill="#1F8A4C"/><rect x="5" y="13" width="2" height="2" fill="#8B4A20"/><rect x="4" y="5" width="1" height="1" fill="#E5161B"/><rect x="7" y="7" width="1" height="1" fill="#F8FAFD"/><rect x="3" y="10" width="1" height="1" fill="#F5B800"/><rect x="8" y="9" width="1" height="1" fill="#E5161B"/><rect x="5" y="11" width="1" height="1" fill="#6FC8FF"/><rect x="9" y="11" width="1" height="1" fill="#F8FAFD"/></svg><span class="np-name">Pixel Party</span><span class="np-live">LIVE</span></a>
+  </div>
   <ul>
     <li><a class="nav-chai" href="#chai" data-chai aria-label="Buy me a chai"><svg class="chai-glass say-chai" viewBox="0 0 16 16" aria-hidden="true"><path class="steam" d="M6.4 3.6c-.9-.8.9-1.5 0-2.4M9.6 3.6c-.9-.8.9-1.5 0-2.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M2.9 5.2h10.2l-1.2 9.1a1 1 0 0 1-1 .9H5.1a1 1 0 0 1-1-.9z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M3.8 8.6h8.4l-.8 5.6H4.6z" fill="currentColor"/></svg><svg class="bmc-cup say-coffee" viewBox="0 0 35 50" aria-hidden="true"><use href="#bmc-cup"/></svg><span class="say-chai">Buy me a chai</span><span class="say-coffee">Buy me a coffee</span></a></li>
     <li class="opt"><a href="#demo">See it work</a></li>
@@ -2735,6 +2762,12 @@ const Footer = (() => {
  * after the page appears. Closing it hides it for two days; after New Year
  * (IST) it offers the finished wallpaper instead, and from mid-January it's gone.
  */
+(() => {
+  const a = document.getElementById("navParty"); if (!a) return;
+  const now = Date.now();
+  if (now >= Date.parse("2027-01-15T00:00:00+05:30")) { a.remove(); return; }
+  if (now >= Date.parse("2027-01-01T00:00:00+05:30")) { a.querySelector(".np-live").textContent = "2027"; a.querySelector(".np-live").classList.add("done"); }
+})();
 const PartyPop = (() => {
   const el = document.getElementById("partyPop");
   const NEW_YEAR = Date.parse("2027-01-01T00:00:00+05:30");
