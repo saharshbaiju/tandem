@@ -4,6 +4,7 @@
 
 import { CONFIG } from './config.js';
 import { sfx, cycleSound, soundMode, resumeOnGesture } from './sound.js';
+import { createAvatars, defaultLook, drawAvatarPreview, AVATAR_PRESETS, AVATAR_TINTS } from './avatars.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -467,8 +468,9 @@ async function liveBackend() {
     return data;
   };
   let session = (await sb.auth.getSession()).data.session;
-  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [] };
+  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [] };
   const emit = (ev, v) => handlers[ev].forEach(cb => cb(v));
+  let meta = { at: now() }, subscribed = false;
 
   // if the live connection drops, reload the board every 10 s until it's back
   let dropped = false, poll = 0;
@@ -490,15 +492,23 @@ async function liveBackend() {
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, p => emit('remove', p.old.id))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'votes' }, p => emit('vote', p.new))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cell_locks' }, p => { if (p.new && p.new.x != null) emit('lock', p.new); })
-    .on('presence', { event: 'sync' }, () => emit('online', Object.keys(ch.presenceState()).length))
+    .on('presence', { event: 'sync' }, () => {
+      const st = ch.presenceState();
+      emit('online', Object.keys(st).length);
+      const looks = {};
+      for (const metas of Object.values(st)) for (const m of metas) if (m.name && m.look) looks[m.name] = m.look;
+      emit('looks', looks);
+    })
     .subscribe(async status => {
       if (status === 'SUBSCRIBED') {
         clearInterval(poll); poll = 0;
         emit('status', true);
-        await ch.track({ at: now() });
+        subscribed = true;
+        await ch.track(meta);
         if (dropped) { dropped = false; emit('resync'); }
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         emit('status', false);
+        subscribed = false;
         dropped = true;
         if (!poll) poll = setInterval(() => emit('resync'), 10000);
       }
@@ -517,6 +527,8 @@ async function liveBackend() {
       return rpc('claim_username', { p_name: name });
     },
     place: (x, y, c) => rpc('place_pixel', { p_x: x, p_y: y, p_color: c }),
+    // who's online carries your name and avatar, so others can draw you
+    presence(name, look) { meta = { at: now(), name, look }; if (subscribed) ch.track(meta).catch(() => {}); },
     undo: (x, y) => rpc('undo_pixel', { p_x: x, p_y: y }),
     savePush: sub => rpc('save_push', { p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth }),
     vote: b => rpc('vote_area', { p_x0: b.x0, p_y0: b.y0, p_x1: b.x1, p_y1: b.y1 }),
@@ -537,7 +549,7 @@ async function liveBackend() {
 function demoBackend() {
   const KEY = 'tandem-party-demo-v2';
   const bc = 'BroadcastChannel' in window ? new BroadcastChannel(KEY) : null;
-  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [] };
+  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [] };
   const emit = (ev, v) => handlers[ev].forEach(cb => cb(v));
   // The demo has one player, so each demo vote counts as a different voter
   // and 3 votes lock (the real server needs 20 different people).
@@ -665,6 +677,8 @@ function demoBackend() {
     async remove(id) { const d = read(); d.messages = d.messages.filter(m => m.id !== id); write(d); fire('remove', id); },
     async ban() {},
     on: (ev, cb) => handlers[ev].push(cb),
+    presence() {},
+    emit,
   };
 }
 
@@ -818,7 +832,10 @@ function cellAt(sx, sy) {
   return x >= 0 && y >= 0 && x < S.w && y < S.h ? { x, y } : null;
 }
 
+let avSel = '';
 function drawReticle() {
+  // your avatar walks to wherever the cursor goes (arrows, D-pad, taps)
+  if (S.sel && AV && `${S.sel.x},${S.sel.y}` !== avSel) { avSel = `${S.sel.x},${S.sel.y}`; AV.mine(S.sel.x, S.sel.y); }
   const c = S.hover || S.sel;
   if (!c) { reticle.hidden = true; return; }
   reticle.hidden = false;
@@ -991,6 +1008,7 @@ function endPointer(e) {
   if (e.pointerType === 'mouse') {
     S.hover = c; drawReticle();
     if (e.button !== 0) return;
+    AV?.mine(c.x, c.y);
     if (S.pickMode) { pickAt(c); setPickMode(false); }
     else place(c.x, c.y);
   }
@@ -1158,6 +1176,7 @@ function syncMe(me) {
     S.dailyCap = me.daily_cap; S.dayPixels = me.day_pixels; S.dayVotes = me.day_votes; S.votesPerDay = me.votes_per_day;
   }
   $('#youName').textContent = me.username;
+  if (AV) { AV.setMe(me.username, cursor()); AV.setLook(me.username, myLook()); api.presence?.(me.username, myLook()); }
   renderVoteBtn();
   document.body.classList.toggle('is-admin', !!me.is_admin);
   milestones(before, me.pixels_placed);
@@ -1369,6 +1388,7 @@ async function place(x, y) {
   S.bank--;
   renderBank();
   spark(x, y);
+  AV?.painted(x, y, PALETTE[S.color]?.[0]);
   sfx('place', S.color);
   buzz(15);
   try {
@@ -1675,6 +1695,85 @@ function setupCaptcha() {
     });
   };
   document.head.append(s);
+}
+
+/* ============================================================== avatars */
+
+let AV = null;
+function myLook() {
+  let l = localStorage.getItem('tpp-look');
+  if (!l) { l = defaultLook(S.me?.username || localStorage.getItem('tpp-name') || String(Math.random())); localStorage.setItem('tpp-look', l); }
+  return l;
+}
+function setMyLook(look) {
+  localStorage.setItem('tpp-look', look);
+  renderAvatarBits();
+  if (S.me && AV) { AV.setLook(S.me.username, look); api.presence?.(S.me.username, look); }
+}
+function renderAvatarBits() {
+  $$('canvas[data-my-avatar]').forEach(c => drawAvatarPreview(c, myLook(), +c.dataset.px || 2));
+  $$('.av-picker').forEach(fillPicker);
+}
+// preset buttons + outfit colours; used in the join box and the avatar dialog
+function fillPicker(box) {
+  const [cur, tint] = myLook().split(':');
+  const presets = box.querySelector('.av-presets'), tints = box.querySelector('.av-tints');
+  if (!presets.children.length) {
+    AVATAR_PRESETS.forEach(p => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.preset = p.id; b.title = p.name; b.setAttribute('aria-label', p.name);
+      b.append(document.createElement('canvas'));
+      b.onclick = () => { setMyLook(`${p.id}:${myLook().split(':')[1]}`); sfx('pick'); };
+      presets.append(b);
+    });
+    AVATAR_TINTS.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.tint = i; b.style.background = c; b.setAttribute('aria-label', 'Outfit colour ' + (i + 1));
+      b.onclick = () => { setMyLook(`${myLook().split(':')[0]}:${i}`); sfx('pick'); };
+      tints.append(b);
+    });
+  }
+  [...presets.children].forEach(b => { drawAvatarPreview(b.firstChild, `${b.dataset.preset}:${tint}`, 3); b.setAttribute('aria-pressed', b.dataset.preset === cur); });
+  [...tints.children].forEach(b => b.setAttribute('aria-pressed', b.dataset.tint === tint));
+}
+function setupAvatars() {
+  if (AV) return;
+  AV = createAvatars({ stage, view: () => ({ tx: S.tx, ty: S.ty, scale: S.scale, w: S.w, h: S.h }) });
+  if (S.me) { AV.setMe(S.me.username, cursor()); AV.setLook(S.me.username, myLook()); api.presence?.(S.me.username, myLook()); }
+  renderAvatarBits();
+  $('#avatarBtn').onclick = () => { renderAvatarBits(); $('#avShowOthers').checked = AV.enabled; $('#avatarDlg').showModal(); };
+  $('#avShowOthers').onchange = e => AV.setEnabled(e.target.checked);
+  if (!api.live) window.__av = AV;   // demo only: lets the local preview be inspected
+  if (!api.live && new URLSearchParams(location.search).has('bots')) startBots();
+}
+
+// Local preview only (demo board, ?bots): a few pretend players paint, walk
+// and chat so the avatars can be seen without anyone else online.
+function startBots() {
+  const bots = [
+    ['pine_fan', 'elf:1'], ['snowy', 'snowman:2'], ['rudolph_7', 'reindeer:0'], ['ice_cold', 'penguin:6'],
+    ['ginger_snap', 'ginger:4'], ['ho_ho_ho', 'santa:0'], ['frosty_k', 'elf:3'], ['kochi_kid', 'santa:5'],
+  ];
+  const looks = Object.fromEntries(bots);
+  AV.setLooks({ ...looks, ...(S.me ? { [S.me.username]: myLook() } : {}) });
+  const lines = ['who is doing the tree?', 'nice!!', '@snowy want help with the hat?', 'brb painting the moon', '2027 lets gooo',
+    'someone is griefing the corner', 'vote to protect the snowman', 'this is so fun', 'adding more ornaments', 'gg everyone'];
+  const homes = bots.map((_, i) => ({ x: 20 + (i % 4) * 44, y: 30 + Math.floor(i / 4) * 40 }));
+  let id = 1e6;
+  bots.forEach(([name], i) => {
+    const h = homes[i];
+    let x = h.x, y = h.y;
+    const tick = () => {
+      // mostly short hops near home, sometimes a long trip across the board
+      if (Math.random() < .08) { x = 4 + Math.floor(Math.random() * (S.w - 8)); y = 4 + Math.floor(Math.random() * (S.h - 8)); }
+      else { x = clamp(x + Math.round((Math.random() - .5) * 10), 0, S.w - 1); y = clamp(y + Math.round((Math.random() - .5) * 8), 0, S.h - 1); }
+      api.emit('pixel', { x, y, color: Math.floor(Math.random() * 256), username: name });
+      if (Math.random() < .12) api.emit('message', { id: id++, username: name, body: lines[Math.floor(Math.random() * lines.length)], created_at: new Date().toISOString() });
+      setTimeout(tick, 1500 + Math.random() * 3500);
+    };
+    setTimeout(tick, 300 + i * 400);
+  });
+  setTimeout(() => api.emit('online', bots.length + 1), 600);
 }
 
 /* ================================================================ sound */
@@ -2131,10 +2230,11 @@ async function boot() {
   api.on('pixel', p => {
     if (!S.ready) S.queue.push(p);
     else if (p.x >= S.w || p.y >= S.h) reloadSoon();      // the board just grew
-    else setCell(p.x, p.y, p.color, p.username);
+    else { setCell(p.x, p.y, p.color, p.username); if (p.color >= 0) AV?.remote(p.username, p.x, p.y, PALETTE[p.color]?.[0]); }
     drawReticle();
   });
-  api.on('message', m => addMessage(m));
+  api.on('message', m => { addMessage(m); AV?.say(m.username, m.body); });
+  api.on('looks', map => AV?.setLooks({ ...map, ...(S.me ? { [S.me.username]: myLook() } : {}) }));
   api.on('remove', id => msgs.querySelector(`[data-id="${id}"]`)?.remove());
   api.on('online', n => { $$('[data-online]').forEach(el => { el.textContent = Math.max(1, n); }); });
   api.on('resync', () => reloadSoon());
@@ -2183,6 +2283,7 @@ async function reloadBoard() {
     setTimeout(reloadBoard, 4000); return;
   }
   S.ready = true;
+  setupAvatars();
   setBuffering(false);
   if (first) { S.loadedOnce = true; endLoader(); }
   S.queue.forEach(p => setCell(p.x, p.y, p.color, p.username));
