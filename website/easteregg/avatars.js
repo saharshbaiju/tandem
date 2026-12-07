@@ -210,6 +210,23 @@ export function createAvatars({ stage, view, onDraw }) {
     paint(a, x, y, color);
   }
 
+  // Everyone in "who's online": show them where they last stood, even if
+  // they haven't painted yet; people who left fade out.
+  function present(list) {
+    const here = new Set();
+    for (const p of list || []) {
+      if (!p.name || p.name === myName) continue;
+      here.add(p.name);
+      if (p.look) looks.set(p.name, p.look);
+      const a = avatar(p.name);
+      a.present = true;
+      if (p.x == null) continue;
+      if (!a.seen) { teleport(a, p.x, p.y); a.active = performance.now(); }
+      else if (performance.now() - a.active > 8000 && !a.path.length && (Math.round(a.fx) !== p.x || Math.round(a.fy) !== p.y)) goTo(a, p.x, p.y);
+    }
+    for (const a of people.values()) if (a.name !== myName && a.present && !here.has(a.name)) { a.present = false; a.active = performance.now() - IDLE_GONE + 1500; }
+  }
+
   function say(name, text) {
     const a = people.get(name);
     if (!a || !a.seen) return;
@@ -245,7 +262,7 @@ export function createAvatars({ stage, view, onDraw }) {
         else { a.fx += dx / d * speed; a.fy += dy / d * speed; }
         a.walked += speed;
       }
-      if (a.name !== myName && t - a.active > IDLE_GONE) {
+      if (a.name !== myName && !a.present && t - a.active > IDLE_GONE) {
         a.alpha -= dt / 1000;
         if (a.alpha <= 0) people.delete(a.name);
       }
@@ -385,7 +402,7 @@ export function createAvatars({ stage, view, onDraw }) {
   raf = requestAnimationFrame(loop);
 
   return {
-    remote, mine, painted, say, setMe, draw,
+    remote, mine, painted, present, say, setMe, draw,
     setLooks(map) { looks.clear(); for (const [n, l] of Object.entries(map || {})) looks.set(n, l); },
     setLook(name, look) { looks.set(name, look); },
     get enabled() { return enabled; },

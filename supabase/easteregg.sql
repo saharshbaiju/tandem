@@ -1060,12 +1060,16 @@ begin
   if not pg_try_advisory_xact_lock(727027) then return 0; end if;
   select count(*) into v_n from (select distinct x, y from pixel_changes where id <= v_max) d;
   if v_n > 2000 then
+    perform realtime.send(jsonb_build_object('resync', true), 'px', 'party', true);
     perform realtime.send(jsonb_build_object('resync', true), 'px', 'party', false);
   else
     select coalesce(jsonb_agg(jsonb_build_array(c.x, c.y, coalesce(p.color, -1), p.username)), '[]'::jsonb)
       into v_cells
       from (select distinct x, y from pixel_changes where id <= v_max) c
       left join pixels p on p.x = c.x and p.y = c.y;
+    -- the private channel (everyone, once the policies below exist) and the
+    -- open one (pages that fell back to it)
+    perform realtime.send(jsonb_build_object('c', v_cells), 'px', 'party', true);
     perform realtime.send(jsonb_build_object('c', v_cells), 'px', 'party', false);
   end if;
   delete from pixel_changes where id <= v_max;
@@ -1096,4 +1100,27 @@ begin
       alter publication supabase_realtime add table public.pixels;
     end if;
   end;
+end $$;
+
+
+-- ------------------------------------------------------ locked live channel --
+-- Visitors join the 'party' channel as a private channel. These rules let
+-- them listen and share who's online, but not broadcast: only the database
+-- (realtime.send above) can send pixel updates, so nobody can flash fake
+-- pixels or "reload" spam onto everyone's screen.
+do $$
+begin
+  if to_regclass('realtime.messages') is null then
+    raise notice 'No realtime.messages table here: skipping the live channel rules.';
+    return;
+  end if;
+  execute 'drop policy if exists "party: listen" on realtime.messages';
+  execute $p$create policy "party: listen" on realtime.messages for select to anon, authenticated
+           using (realtime.topic() = 'party')$p$;
+  execute 'drop policy if exists "party: share who is online" on realtime.messages';
+  execute $p$create policy "party: share who is online" on realtime.messages for insert to anon, authenticated
+           with check (realtime.topic() = 'party' and realtime.messages.extension = 'presence')$p$;
+  raise notice 'Live channel locked: visitors can listen and share presence, only the database broadcasts.';
+exception when others then
+  raise warning 'Live channel rules not applied (%). Pages keep using the open channel.', sqlerrm;
 end $$;
