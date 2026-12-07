@@ -205,8 +205,8 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
 }
 .card { background: var(--panel); padding: 10px 12px; border-bottom: 2px solid var(--line); }
 
-.you-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.you-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.you-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.you-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank-text { font: 9px/1 var(--px); color: var(--gold); }
 .bank { display: grid; grid-template-columns: repeat(var(--n, 10), 1fr); gap: 3px; margin-top: 8px; }
 .bank span { height: 10px; background: var(--line); }
@@ -417,6 +417,22 @@ canvas.sprite { image-rendering: pixelated; display: block; flex: none; }
   box-shadow: 6px 6px 0 var(--red);
 }
 .join::backdrop { background: rgba(0, 0, 0, .8); }
+
+/* avatars */
+canvas.avatars { position: absolute; left: 0; top: 0; pointer-events: none; }
+.av-btn { flex: none; width: 26px; height: 30px; padding: 0; margin-right: -2px; display: grid; place-items: center; background: var(--raise); border: 2px solid var(--line-hi); cursor: pointer; }
+.av-btn:hover { border-color: var(--gold); }
+.av-picker { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.av-presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.av-presets button { height: 46px; display: grid; place-items: center; padding: 0; background: var(--raise); border: 2px solid var(--line-hi); cursor: pointer; }
+.av-presets button[aria-pressed="true"] { border-color: var(--gold); background: #1c1600; }
+.av-tints { display: flex; gap: 6px; }
+.av-tints button { flex: 1; height: 18px; padding: 0; border: 2px solid #000; cursor: pointer; }
+.av-tints button[aria-pressed="true"] { outline: 2px solid var(--gold); outline-offset: 1px; }
+.avatar-dlg { padding-top: calc(var(--band) + 18px); }
+.avatar-dlg h1 { margin: 0 0 14px; font-size: 18px; color: var(--gold); text-align: center; }
+.avatar-dlg .lede { text-align: center; color: var(--muted); margin: 0 0 16px; }
+.avatar-dlg .av-big { display: block; margin: 0 auto 10px; }
 .join form { display: flex; flex-direction: column; }
 .join .sprite { margin: 0 auto 14px; }
 .join .eyebrow { margin: 0; font-size: 8px; color: var(--muted); text-align: center; }

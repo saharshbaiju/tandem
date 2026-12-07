@@ -104,6 +104,7 @@
   <aside class="dock" id="dock">
     <section class="card you" id="youCard">
       <div class="you-row">
+        <button type="button" class="av-btn" id="avatarBtn" aria-label="Change your avatar" title="Your avatar"><canvas data-my-avatar data-px="2"></canvas></button>
         <span class="you-name" id="youName">Guest</span>
         <span class="bank-text" id="bankText">10/10</span>
       </div>
@@ -177,6 +178,17 @@
 
 <div class="scrim" id="scrim" hidden></div>
 
+<dialog class="join avatar-dlg" id="avatarDlg" aria-labelledby="avTitle">
+  <form method="dialog">
+    <h1 id="avTitle" class="px">YOUR AVATAR</h1>
+    <canvas class="av-big" data-my-avatar data-px="7" aria-hidden="true"></canvas>
+    <p class="lede">It walks to every square you paint, and others see it too. Chat pops up over its head.</p>
+    <div class="av-picker"><div class="av-presets"></div><div class="av-tints"></div></div>
+    <label class="fs-opt"><input type="checkbox" id="avShowOthers" checked> Show other players' avatars</label>
+    <button class="btn gold big" type="submit">DONE</button>
+  </form>
+</dialog>
+
 <dialog class="join" id="join" aria-labelledby="joinTitle">
   <form method="dialog" id="joinForm" autocomplete="off">
     <canvas class="sprite" data-sprite="spiral" data-px="3" aria-hidden="true"></canvas>
@@ -188,6 +200,8 @@
     <input id="joinName" name="name" minlength="3" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" required spellcheck="false" autocapitalize="off" placeholder="e.g. SnowyPenguin">
     <p class="err" id="joinErr" role="alert" hidden></p>
     <p class="hint">3 to 16 letters, numbers or _. No sign-up. Your name goes in the credits of the final wallpaper.</p>
+    <label>Pick your avatar</label>
+    <div class="av-picker"><div class="av-presets"></div><div class="av-tints"></div></div>
     <div class="captcha" id="captcha" hidden></div>
     <label class="fs-opt" id="fsOpt" hidden><input type="checkbox" id="joinFs" checked> Play in full screen</label>
     <button class="btn gold big" type="submit" id="joinBtn">JOIN THE PARTY</button>
