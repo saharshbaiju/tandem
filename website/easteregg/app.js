@@ -3,8 +3,11 @@
 // With no Supabase config it runs a local demo backend so the page always works.
 
 import { CONFIG } from './config.js';
-import { sfx, cycleSound, soundMode, resumeOnGesture } from './sound.js';
-import { createAvatars, defaultLook, drawAvatarPreview, AVATAR_PRESETS, AVATAR_TINTS } from './avatars.js';
+import { sfx, cycleSound, soundMode, resumeOnGesture } from './sound.js?v=25';
+import { createAvatars, defaultLook, drawAvatarPreview, AVATAR_PRESETS, AVATAR_TINTS } from './avatars.js?v=25';
+
+// Bumped on every release: pages on an older build see a newer one online and offer a reload.
+const BUILD = 25;
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -468,9 +471,9 @@ async function liveBackend() {
     return data;
   };
   let session = (await sb.auth.getSession()).data.session;
-  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [], people: [] };
+  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [], people: [], walk: [], newer: [] };
   const emit = (ev, v) => handlers[ev].forEach(cb => cb(v));
-  let meta = { at: now() }, subscribed = false;
+  let meta = { at: now(), v: BUILD }, subscribed = false, useLocked = true;
 
   // if the live connection drops, reload the board every 10 s until it's back
   let dropped = false, poll = 0;
@@ -502,12 +505,15 @@ async function liveBackend() {
         const st = c.presenceState();
         emit('online', Object.keys(st).length);
         const looks = {}, people = [];
+        let newest = 0;
         for (const metas of Object.values(st)) for (const m of metas) {
+          if (m.v > newest) newest = m.v;
           if (m.name && m.look) looks[m.name] = m.look;
           if (m.name) people.push({ name: m.name, look: m.look, x: m.x, y: m.y });
         }
         emit('looks', looks);
         emit('people', people);
+        if (newest > BUILD) emit('newer', newest);
       })
       .subscribe(async (status, err) => {
         if (status === 'SUBSCRIBED') {
@@ -519,6 +525,7 @@ async function liveBackend() {
           if (dropped) { dropped = false; emit('resync'); }
         } else if (locked && !everJoined && status === 'CHANNEL_ERROR' && /permission|unauthori/i.test(err?.message || '')) {
           sb.removeChannel(c);           // database not set up for the private channel yet
+          useLocked = false;
           ch = openChannel(false);
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           emit('status', false);
@@ -530,6 +537,26 @@ async function liveBackend() {
     return c;
   }
   ch = openChannel(true);
+
+  // Avatar walks travel on their own open channel, straight from player to
+  // player (no database), so they show up in well under a second.
+  let walkCh = null;
+  function openWalk() {
+    const c = sb.channel('party-walk', { config: { broadcast: { self: false } } });
+    c.on('broadcast', { event: 'mv' }, ({ payload }) => { if (payload && payload.n) emit('walk', payload); }).subscribe();
+    return c;
+  }
+  walkCh = openWalk();
+
+  // Phones put background tabs to sleep and the connection quietly dies.
+  // Coming back: if it was away a while (or the channel isn't joined), join again.
+  function wake(awayMs) {
+    if (awayMs > 15000 || ch.state !== 'joined') {
+      sb.removeChannel(ch); subscribed = false; dropped = true;
+      ch = openChannel(useLocked);
+    }
+    if (awayMs > 15000 || walkCh.state !== 'joined') { sb.removeChannel(walkCh); walkCh = openWalk(); }
+  }
 
   return {
     live: true,
@@ -545,7 +572,9 @@ async function liveBackend() {
     },
     place: (x, y, c) => rpc('place_pixel', { p_x: x, p_y: y, p_color: c }),
     // who's online carries your name and avatar, so others can draw you
-    presence(name, look, pos) { meta = { at: now(), name, look, ...(pos ? { x: pos.x, y: pos.y } : {}) }; if (subscribed) ch.track(meta).catch(() => {}); },
+    presence(name, look, pos) { meta = { at: now(), v: BUILD, name, look, ...(pos ? { x: pos.x, y: pos.y } : {}) }; if (subscribed) ch.track(meta).catch(() => {}); },
+    walk(m) { if (walkCh?.state === 'joined') walkCh.send({ type: 'broadcast', event: 'mv', payload: m }).catch(() => {}); },
+    wake,
     undo: (x, y) => rpc('undo_pixel', { p_x: x, p_y: y }),
     savePush: sub => rpc('save_push', { p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth }),
     vote: b => rpc('vote_area', { p_x0: b.x0, p_y0: b.y0, p_x1: b.x1, p_y1: b.y1 }),
@@ -566,7 +595,7 @@ async function liveBackend() {
 function demoBackend() {
   const KEY = 'tandem-party-demo-v2';
   const bc = 'BroadcastChannel' in window ? new BroadcastChannel(KEY) : null;
-  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [], people: [] };
+  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [], people: [], walk: [], newer: [] };
   const emit = (ev, v) => handlers[ev].forEach(cb => cb(v));
   // The demo has one player, so each demo vote counts as a different voter
   // and 3 votes lock (the real server needs 20 different people).
@@ -1718,11 +1747,25 @@ function setupCaptcha() {
 /* ============================================================== avatars */
 
 let AV = null, onlineNow = 1, spotSentAt = 0, spotSent = '', spotTimer = 0, mySpot = null;
-// Share where your avatar stands through "who's online", so people who are
-// only looking around show up too. At most every 15 s, and less often in a
-// big crowd (every update goes to everyone), only when it moved.
+let walkSentAt = 0, walkSent = '', walkTimer = 0;
+// Your avatar's moves go to everyone right away on the walk channel. Every
+// move reaches every player, so in a big crowd each player sends a bit less
+// often (always the latest spot): 0.4 s alone, ~0.8 s at 10, ~3 s at 20.
+function shareWalk() {
+  if (!S.me || !AV || !api.walk || !mySpot) return;
+  const key = `${mySpot.x},${mySpot.y}`;
+  if (key === walkSent) return;
+  const gap = Math.max(400, onlineNow * onlineNow * 8), wait = walkSentAt + gap - now();
+  clearTimeout(walkTimer);
+  if (wait > 0) { walkTimer = setTimeout(shareWalk, wait + 20); return; }
+  walkSentAt = now(); walkSent = key;
+  api.walk({ n: S.me.username, x: mySpot.x, y: mySpot.y, l: myLook() });
+}
+// And, slowly, through "who's online", so people who join later find you
+// where you are: at most every 15 s, less often in a big crowd.
 function shareSpot(at) {
   if (at) mySpot = at;
+  shareWalk();
   if (!S.me || !AV || !api.presence) return;
   const c = mySpot || cursor(), key = `${c.x},${c.y}`;
   if (key === spotSent) return;
@@ -1774,7 +1817,7 @@ function setupAvatars() {
   renderAvatarBits();
   $('#avatarBtn').onclick = () => { renderAvatarBits(); $('#avShowOthers').checked = AV.enabled; $('#avatarDlg').showModal(); };
   $('#avShowOthers').onchange = e => AV.setEnabled(e.target.checked);
-  if (!api.live) window.__av = AV;   // demo only: lets the local preview be inspected
+  if (!api.live || location.hostname === '127.0.0.1') window.__av = AV;   // demo or local copy only: lets a preview be inspected
   if (!api.live && new URLSearchParams(location.search).has('bots')) startBots();
 }
 
@@ -2267,11 +2310,27 @@ async function boot() {
   api.on('message', m => { addMessage(m); AV?.say(m.username, m.body); });
   api.on('looks', map => AV?.setLooks({ ...map, ...(S.me ? { [S.me.username]: myLook() } : {}) }));
   api.on('people', list => AV?.present(list));
+  api.on('walk', m => { if (S.me && m.n === S.me.username) return; AV?.walk(m.n, m.x, m.y, m.l); });
+  let newerShown = false;
+  api.on('newer', () => {
+    if (newerShown) return; newerShown = true;
+    const t = toast('A newer version of the party is out. Tap here to reload.', 'info', 60000);
+    t.style.cursor = 'pointer'; t.onclick = () => location.reload();
+  });
   api.on('online', n => { onlineNow = n; });
   api.on('remove', id => msgs.querySelector(`[data-id="${id}"]`)?.remove());
   api.on('online', n => { $$('[data-online]').forEach(el => { el.textContent = Math.max(1, n); }); });
   api.on('resync', () => reloadSoon());
-  api.on('status', ok => setBuffering(!ok, 'RECONNECTING')); 
+  let wasDown = false;
+  api.on('status', ok => {
+    setBuffering(!ok, 'RECONNECTING');
+    if (!ok) { wasDown = true; return; }
+    if (wasDown) {                 // catch up on chat sent while we were away
+      wasDown = false;
+      api.messages().then(list => list.forEach(m => addMessage(m, true))).catch(() => {});
+    }
+    if (S.me) { spotSent = ''; spotSentAt = 0; shareSpot(); }   // tell everyone where we are again
+  });
   api.on('vote', v => { S.votes.push({ x0: v.x0, y0: v.y0, x1: v.x1, y1: v.y1, voter: v.voter, t: Date.parse(v.created_at) }); computeHeat(); drawReticle(); });
   api.on('lock', l => { S.locks.set(l.y * S.w + l.x, { lockedAt: Date.parse(l.locked_at), until: Date.parse(l.until) }); computeHeat(); drawReticle(); });
   $('#voteBtn').onclick = () => setVoteMode(!S.voteMode);
@@ -2297,7 +2356,9 @@ async function boot() {
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = now(); return; }
-    if (now() - hiddenAt > 30000) reloadBoard();
+    const away = hiddenAt ? now() - hiddenAt : 0;
+    api.wake?.(away);
+    if (away > 30000) reloadBoard();
     api.me().then(syncMe).catch(() => {});
   });
 }

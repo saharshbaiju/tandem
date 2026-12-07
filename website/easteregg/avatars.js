@@ -227,6 +227,15 @@ export function createAvatars({ stage, view, onDraw }) {
     for (const a of people.values()) if (a.name !== myName && a.present && !here.has(a.name)) { a.present = false; a.active = performance.now() - IDLE_GONE + 1500; }
   }
 
+  // Someone's live move (walk channel): walk there, appear if new.
+  function walk(name, x, y, look) {
+    if (!name || name === myName || x == null || y == null) return;
+    if (look) looks.set(name, look);
+    const a = avatar(name);
+    a.present = true; a.active = performance.now();
+    goTo(a, x, y);
+  }
+
   function say(name, text) {
     const a = people.get(name);
     if (!a || !a.seen) return;
@@ -402,7 +411,7 @@ export function createAvatars({ stage, view, onDraw }) {
   raf = requestAnimationFrame(loop);
 
   return {
-    remote, mine, painted, present, say, setMe, draw,
+    remote, mine, painted, present, walk, say, setMe, draw,
     setLooks(map) { looks.clear(); for (const [n, l] of Object.entries(map || {})) looks.set(n, l); },
     setLook(name, look) { looks.set(name, look); },
     get enabled() { return enabled; },
