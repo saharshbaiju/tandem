@@ -468,51 +468,68 @@ async function liveBackend() {
     return data;
   };
   let session = (await sb.auth.getSession()).data.session;
-  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [] };
+  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [], people: [] };
   const emit = (ev, v) => handlers[ev].forEach(cb => cb(v));
   let meta = { at: now() }, subscribed = false;
 
   // if the live connection drops, reload the board every 10 s until it's back
   let dropped = false, poll = 0;
-  const ch = sb.channel('party', { config: { presence: { key: crypto.randomUUID() } } });
-  // Pixels arrive as one batch every 2 s (only when something changed). If the
-  // database isn't set up for batches, they come one by one instead: listen
-  // for both, so the board is live either way. Applying a pixel twice is harmless.
-  ch.on('broadcast', { event: 'px' }, ({ payload }) => {
-      if (!payload) return;
-      if (payload.resync) return emit('resync');
-      for (const [x, y, color, username] of payload.c || []) emit('pixel', { x, y, color, username });
-    })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'pixels' }, p => {
-      if (p.new && p.new.x != null) emit('pixel', p.new);
-      else if (p.eventType === 'DELETE' && p.old && p.old.x != null) emit('pixel', { x: p.old.x, y: p.old.y, color: -1, username: null });
-    })
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'board_meta' }, () => emit('resync'))
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => emit('message', p.new))
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, p => emit('remove', p.old.id))
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'votes' }, p => emit('vote', p.new))
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'cell_locks' }, p => { if (p.new && p.new.x != null) emit('lock', p.new); })
-    .on('presence', { event: 'sync' }, () => {
-      const st = ch.presenceState();
-      emit('online', Object.keys(st).length);
-      const looks = {};
-      for (const metas of Object.values(st)) for (const m of metas) if (m.name && m.look) looks[m.name] = m.look;
-      emit('looks', looks);
-    })
-    .subscribe(async status => {
-      if (status === 'SUBSCRIBED') {
-        clearInterval(poll); poll = 0;
-        emit('status', true);
-        subscribed = true;
-        await ch.track(meta);
-        if (dropped) { dropped = false; emit('resync'); }
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-        emit('status', false);
-        subscribed = false;
-        dropped = true;
-        if (!poll) poll = setInterval(() => emit('resync'), 10000);
-      }
-    });
+  // The live channel is private when the database allows it: visitors can
+  // listen and share who's online, but only the database can send pixels.
+  // Until the database is set up for that, fall back to the open channel.
+  const presenceKey = crypto.randomUUID();
+  let ch = null, everJoined = false;
+  function openChannel(locked) {
+    const c = sb.channel('party', { config: { private: locked, presence: { key: presenceKey } } });
+    // Pixels arrive as one batch every 2 s (only when something changed). If the
+    // database isn't set up for batches, they come one by one instead: listen
+    // for both, so the board is live either way. Applying a pixel twice is harmless.
+    c.on('broadcast', { event: 'px' }, ({ payload }) => {
+        if (!payload) return;
+        if (payload.resync) return emit('resync');
+        for (const [x, y, color, username] of payload.c || []) emit('pixel', { x, y, color, username });
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pixels' }, p => {
+        if (p.new && p.new.x != null) emit('pixel', p.new);
+        else if (p.eventType === 'DELETE' && p.old && p.old.x != null) emit('pixel', { x: p.old.x, y: p.old.y, color: -1, username: null });
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'board_meta' }, () => emit('resync'))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, p => emit('message', p.new))
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, p => emit('remove', p.old.id))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'votes' }, p => emit('vote', p.new))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'cell_locks' }, p => { if (p.new && p.new.x != null) emit('lock', p.new); })
+      .on('presence', { event: 'sync' }, () => {
+        const st = c.presenceState();
+        emit('online', Object.keys(st).length);
+        const looks = {}, people = [];
+        for (const metas of Object.values(st)) for (const m of metas) {
+          if (m.name && m.look) looks[m.name] = m.look;
+          if (m.name) people.push({ name: m.name, look: m.look, x: m.x, y: m.y });
+        }
+        emit('looks', looks);
+        emit('people', people);
+      })
+      .subscribe(async (status, err) => {
+        if (status === 'SUBSCRIBED') {
+          everJoined = true;
+          clearInterval(poll); poll = 0;
+          emit('status', true);
+          subscribed = true;
+          await c.track(meta);
+          if (dropped) { dropped = false; emit('resync'); }
+        } else if (locked && !everJoined && status === 'CHANNEL_ERROR' && /permission|unauthori/i.test(err?.message || '')) {
+          sb.removeChannel(c);           // database not set up for the private channel yet
+          ch = openChannel(false);
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          emit('status', false);
+          subscribed = false;
+          dropped = true;
+          if (!poll) poll = setInterval(() => emit('resync'), 10000);
+        }
+      });
+    return c;
+  }
+  ch = openChannel(true);
 
   return {
     live: true,
@@ -528,7 +545,7 @@ async function liveBackend() {
     },
     place: (x, y, c) => rpc('place_pixel', { p_x: x, p_y: y, p_color: c }),
     // who's online carries your name and avatar, so others can draw you
-    presence(name, look) { meta = { at: now(), name, look }; if (subscribed) ch.track(meta).catch(() => {}); },
+    presence(name, look, pos) { meta = { at: now(), name, look, ...(pos ? { x: pos.x, y: pos.y } : {}) }; if (subscribed) ch.track(meta).catch(() => {}); },
     undo: (x, y) => rpc('undo_pixel', { p_x: x, p_y: y }),
     savePush: sub => rpc('save_push', { p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth }),
     vote: b => rpc('vote_area', { p_x0: b.x0, p_y0: b.y0, p_x1: b.x1, p_y1: b.y1 }),
@@ -549,7 +566,7 @@ async function liveBackend() {
 function demoBackend() {
   const KEY = 'tandem-party-demo-v2';
   const bc = 'BroadcastChannel' in window ? new BroadcastChannel(KEY) : null;
-  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [] };
+  const handlers = { pixel: [], message: [], remove: [], online: [], resync: [], vote: [], lock: [], status: [], looks: [], people: [] };
   const emit = (ev, v) => handlers[ev].forEach(cb => cb(v));
   // The demo has one player, so each demo vote counts as a different voter
   // and 3 votes lock (the real server needs 20 different people).
@@ -835,7 +852,7 @@ function cellAt(sx, sy) {
 let avSel = '';
 function drawReticle() {
   // your avatar walks to wherever the cursor goes (arrows, D-pad, taps)
-  if (S.sel && AV && `${S.sel.x},${S.sel.y}` !== avSel) { avSel = `${S.sel.x},${S.sel.y}`; AV.mine(S.sel.x, S.sel.y); }
+  if (S.sel && AV && `${S.sel.x},${S.sel.y}` !== avSel) { avSel = `${S.sel.x},${S.sel.y}`; AV.mine(S.sel.x, S.sel.y); shareSpot(S.sel); }
   const c = S.hover || S.sel;
   if (!c) { reticle.hidden = true; return; }
   reticle.hidden = false;
@@ -1176,7 +1193,7 @@ function syncMe(me) {
     S.dailyCap = me.daily_cap; S.dayPixels = me.day_pixels; S.dayVotes = me.day_votes; S.votesPerDay = me.votes_per_day;
   }
   $('#youName').textContent = me.username;
-  if (AV) { AV.setMe(me.username, cursor()); AV.setLook(me.username, myLook()); api.presence?.(me.username, myLook()); }
+  if (AV) { AV.setMe(me.username, cursor()); AV.setLook(me.username, myLook()); api.presence?.(me.username, myLook(), cursor()); }
   renderVoteBtn();
   document.body.classList.toggle('is-admin', !!me.is_admin);
   milestones(before, me.pixels_placed);
@@ -1389,6 +1406,7 @@ async function place(x, y) {
   renderBank();
   spark(x, y);
   AV?.painted(x, y, PALETTE[S.color]?.[0]);
+  shareSpot({ x, y });
   sfx('place', S.color);
   buzz(15);
   try {
@@ -1699,7 +1717,20 @@ function setupCaptcha() {
 
 /* ============================================================== avatars */
 
-let AV = null;
+let AV = null, onlineNow = 1, spotSentAt = 0, spotSent = '', spotTimer = 0, mySpot = null;
+// Share where your avatar stands through "who's online", so people who are
+// only looking around show up too. At most every 15 s, and less often in a
+// big crowd (every update goes to everyone), only when it moved.
+function shareSpot(at) {
+  if (at) mySpot = at;
+  if (!S.me || !AV || !api.presence) return;
+  const c = mySpot || cursor(), key = `${c.x},${c.y}`;
+  if (key === spotSent) return;
+  const gap = Math.max(15000, onlineNow * 2000), wait = spotSentAt + gap - now();
+  if (wait > 0) { clearTimeout(spotTimer); spotTimer = setTimeout(shareSpot, wait + 50); return; }
+  spotSentAt = now(); spotSent = key;
+  api.presence(S.me.username, myLook(), c);
+}
 function myLook() {
   let l = localStorage.getItem('tpp-look');
   if (!l) { l = defaultLook(S.me?.username || localStorage.getItem('tpp-name') || String(Math.random())); localStorage.setItem('tpp-look', l); }
@@ -1708,7 +1739,7 @@ function myLook() {
 function setMyLook(look) {
   localStorage.setItem('tpp-look', look);
   renderAvatarBits();
-  if (S.me && AV) { AV.setLook(S.me.username, look); api.presence?.(S.me.username, look); }
+  if (S.me && AV) { AV.setLook(S.me.username, look); api.presence?.(S.me.username, look, S.sel || cursor()); }
 }
 function renderAvatarBits() {
   $$('canvas[data-my-avatar]').forEach(c => drawAvatarPreview(c, myLook(), +c.dataset.px || 2));
@@ -1739,7 +1770,7 @@ function fillPicker(box) {
 function setupAvatars() {
   if (AV) return;
   AV = createAvatars({ stage, view: () => ({ tx: S.tx, ty: S.ty, scale: S.scale, w: S.w, h: S.h }) });
-  if (S.me) { AV.setMe(S.me.username, cursor()); AV.setLook(S.me.username, myLook()); api.presence?.(S.me.username, myLook()); }
+  if (S.me) { AV.setMe(S.me.username, cursor()); AV.setLook(S.me.username, myLook()); api.presence?.(S.me.username, myLook(), cursor()); }
   renderAvatarBits();
   $('#avatarBtn').onclick = () => { renderAvatarBits(); $('#avShowOthers').checked = AV.enabled; $('#avatarDlg').showModal(); };
   $('#avShowOthers').onchange = e => AV.setEnabled(e.target.checked);
@@ -2235,6 +2266,8 @@ async function boot() {
   });
   api.on('message', m => { addMessage(m); AV?.say(m.username, m.body); });
   api.on('looks', map => AV?.setLooks({ ...map, ...(S.me ? { [S.me.username]: myLook() } : {}) }));
+  api.on('people', list => AV?.present(list));
+  api.on('online', n => { onlineNow = n; });
   api.on('remove', id => msgs.querySelector(`[data-id="${id}"]`)?.remove());
   api.on('online', n => { $$('[data-online]').forEach(el => { el.textContent = Math.max(1, n); }); });
   api.on('resync', () => reloadSoon());

@@ -70,14 +70,15 @@
 <div class="connect" id="connect">
   <h1>PIXEL PARTY ADMIN</h1>
   <p class="muted">Runs only on your computer. Nothing here is deployed.</p>
-  <div class="warn"><b>The service role key can do anything to your database.</b> Paste it only here, on your own machine. It is kept in this tab only and forgotten when you close it. Never put it in config.js, a commit, or a chat.</div>
+  <div class="warn"><b>The service role key can do anything to your database.</b> Paste it only here, on your own machine. Unless you tick "remember", it is kept in this tab only and forgotten when you close it. Never put it in config.js, a commit, or a chat.</div>
   <form id="connectForm">
     <label for="url">Supabase project URL</label>
-    <input id="url" placeholder="https://abcd.supabase.co" autocomplete="off" spellcheck="false" required>
-    <label for="key">Service role key (Project Settings, API)</label>
-    <input id="key" type="password" autocomplete="off" spellcheck="false" required>
-    <label for="pushSecret">Push secret (optional, for the New Year wish and nudges)</label>
-    <input id="pushSecret" type="password" autocomplete="off" spellcheck="false">
+    <input id="url" value="https://mfxsgjnwtjuhxmbjodkl.supabase.co" placeholder="https://abcd.supabase.co" autocomplete="off" spellcheck="false" required>
+    <label for="key">Service role key (Project Settings, API Keys, Legacy API keys, service_role)</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" required autofocus>
+    <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Push secret (optional, only for notifications)</summary>
+    <input id="pushSecret" type="password" autocomplete="off" spellcheck="false" style="margin-top:8px"></details>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="remember" style="width:auto"> Remember on this computer (until you log out)</label>
     <div class="row" style="margin-top:18px">
       <button class="btn gold" type="submit">CONNECT</button>
       <button class="btn" type="button" id="mockBtn">TRY WITH SAMPLE DATA</button>
@@ -238,12 +239,14 @@ $('#connectForm').onsubmit = async e => {
   const err = $('#connectErr'); err.hidden = true;
   try {
     await connectLive($('#url').value.trim(), $('#key').value.trim(), $('#pushSecret').value.trim());
-    sessionStorage.setItem('tpa', JSON.stringify({ url: $('#url').value.trim(), key: $('#key').value.trim(), secret: $('#pushSecret').value.trim() }));
+    const creds = JSON.stringify({ url: $('#url').value.trim(), key: $('#key').value.trim(), secret: $('#pushSecret').value.trim() });
+    sessionStorage.setItem('tpa', creds);
+    if ($('#remember').checked) localStorage.setItem('tpa', creds); else localStorage.removeItem('tpa');
     start();
   } catch (ex) { err.textContent = ex.message; err.hidden = false; }
 };
 $('#mockBtn').onclick = () => { connectMock(); start(); };
-$('#logoutBtn').onclick = () => { sessionStorage.removeItem('tpa'); location.reload(); };
+$('#logoutBtn').onclick = () => { sessionStorage.removeItem('tpa'); localStorage.removeItem('tpa'); location.reload(); };
 $('#refreshBtn').onclick = () => refreshAll();
 
 /* ---------------------------------------------------------------- views */
@@ -404,8 +407,8 @@ function start() {
 if (!LOCAL) {
   document.body.innerHTML = '<p style="padding:40px;font-family:monospace">This admin page only runs on your own computer (localhost). Open it from tools/party-admin with a local server.</p>';
 } else {
-  const saved = JSON.parse(sessionStorage.getItem('tpa') || 'null');
-  if (saved) connectLive(saved.url, saved.key, saved.secret).then(start).catch(() => sessionStorage.removeItem('tpa'));
+  const saved = JSON.parse(sessionStorage.getItem('tpa') || localStorage.getItem('tpa') || 'null');
+  if (saved) connectLive(saved.url, saved.key, saved.secret).then(start).catch(() => { sessionStorage.removeItem('tpa'); localStorage.removeItem('tpa'); });
   if (location.search.includes('sample')) { connectMock(); start(); }
 }
 </script>
