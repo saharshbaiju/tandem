@@ -29,7 +29,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import core  # noqa: E402
 import tandemd  # noqa: E402
-from backends import gnome  # noqa: E402
+from backends import gnome, gstreamer  # noqa: E402
 import secure_link  # noqa: E402
 from phone_input import PhoneInput  # noqa: E402
 
@@ -120,7 +120,10 @@ def main():
     if args.static:
         # keep the pipe open after gst exits so the stream goes quiet, not EOF
         _keep_open = os.dup(w)  # noqa: F841
-    proc = subprocess.Popen(cmd, pass_fds=(w,), stdin=subprocess.DEVNULL)
+    # The same environment the encoder was picked with: a session-wide
+    # LIBVA_DRIVER_NAME=nvidia would otherwise hide the VA elements.
+    proc = subprocess.Popen(cmd, pass_fds=(w,), stdin=subprocess.DEVNULL,
+                            env=gstreamer.gst_env())
     os.close(w)
 
     banner = json.dumps({
