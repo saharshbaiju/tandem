@@ -1,0 +1,14 @@
+{
+  "name": "Tandem Pixel Party",
+  "short_name": "Pixel Party",
+  "description": "A shared pixel canvas for the 2026 holidays, by the makers of Tandem.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    { "src": "../assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "../favicon.png", "sizes": "64x64", "type": "image/png" }
+  ]
+}

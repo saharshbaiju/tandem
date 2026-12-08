@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Pixel Party admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;600&family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #000; --panel: #0B0B0C; --raise: #151517; --line: #232327; --line-hi: #3A3A40; --ink: #F2F2F2; --muted: #8A8A92;
+          --gold: #F5B800; --red: #E5161B; --ice: #9FE8FF; --green: #2BB673; --px: 'Press Start 2P', monospace; }
+  * { box-sizing: border-box; border-radius: 0; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 'Geist Mono', ui-monospace, monospace; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  h1, h2 { font-family: var(--px); font-weight: 400; margin: 0; }
+  h1 { font-size: 14px; color: var(--gold); }
+  h2 { font-size: 10px; color: var(--gold); margin-bottom: 12px; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 2px solid var(--line); position: sticky; top: 0; background: #000; z-index: 5; }
+  header .tag { background: var(--red); color: #fff; font: 8px/1 var(--px); padding: 4px 6px; }
+  header .who { margin-left: auto; color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 2px; background: var(--line); }
+  section { background: var(--panel); padding: 16px 18px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 2px; background: var(--line); border: 2px solid var(--line); }
+  .stat { background: var(--panel); padding: 10px 12px; }
+  .stat b { display: block; font: 16px/1.2 var(--px); color: var(--ink); margin-bottom: 6px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .btn { height: 34px; padding: 0 12px; background: var(--raise); border: 2px solid var(--line-hi); cursor: pointer; white-space: nowrap; }
+  .btn:hover { border-color: var(--ink); }
+  .btn.gold { background: var(--gold); color: #000; border-color: var(--gold); }
+  .btn.red { background: var(--red); color: #fff; border-color: var(--red); }
+  .btn.ice { color: var(--ice); border-color: var(--ice); background: transparent; }
+  .btn.arm { background: #fff; color: #000; border-color: #fff; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  input, select, textarea { background: #000; border: 2px solid var(--line-hi); padding: 6px 8px; min-width: 0; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--gold); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 400; font-size: 11px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { max-height: 420px; overflow: auto; }
+  .ban-tag { color: var(--red); font-size: 11px; }
+  .settings { display: grid; grid-template-columns: 1fr 190px; gap: 6px 12px; align-items: center; }
+  .settings label { color: var(--muted); font-size: 12px; }
+  .settings input, .settings select { width: 100%; }
+  .words { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .words button { background: var(--raise); border: 1px solid var(--line-hi); padding: 2px 8px; cursor: pointer; font-size: 12px; }
+  .words button:hover { border-color: var(--red); color: var(--red); }
+  .board-wrap { position: relative; background: #050505; border: 2px solid var(--line-hi); }
+  #board { display: block; width: 100%; image-rendering: pixelated; cursor: crosshair; }
+  #sel { position: absolute; border: 2px solid var(--ice); pointer-events: none; display: none; }
+  .log { margin-top: 10px; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+  .log.err { color: var(--red); }
+  .connect { max-width: 560px; margin: 8vh auto; padding: 24px; background: var(--panel); border: 2px solid var(--gold); box-shadow: 6px 6px 0 var(--red); }
+  .connect label { display: block; margin: 14px 0 6px; color: var(--muted); font-size: 12px; }
+  .connect input { width: 100%; }
+  .warn { background: #1a0606; border-left: 4px solid var(--red); padding: 10px 12px; margin: 14px 0; font-size: 12px; }
+  #toast { position: fixed; right: 16px; bottom: 16px; background: var(--gold); color: #000; padding: 10px 14px; border: 2px solid #000; box-shadow: 4px 4px 0 #000; display: none; z-index: 10; max-width: 420px; }
+  #toast.err { background: var(--red); color: #fff; }
+</style>
+</head>
+<body>
+
+<div class="connect" id="connect">
+  <h1>PIXEL PARTY ADMIN</h1>
+  <p class="muted">Runs only on your computer. Nothing here is deployed.</p>
+  <div class="warn"><b>The service role key can do anything to your database.</b> Paste it only here, on your own machine. Unless you tick "remember", it is kept in this tab only and forgotten when you close it. Never put it in config.js, a commit, or a chat.</div>
+  <form id="connectForm">
+    <label for="url">Supabase project URL</label>
+    <input id="url" value="https://mfxsgjnwtjuhxmbjodkl.supabase.co" placeholder="https://abcd.supabase.co" autocomplete="off" spellcheck="false" required>
+    <label for="key">Service role key (Project Settings, API Keys, Legacy API keys, service_role)</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" required autofocus>
+    <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Push secret (optional, only for notifications)</summary>
+    <input id="pushSecret" type="password" autocomplete="off" spellcheck="false" style="margin-top:8px"></details>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="remember" style="width:auto"> Remember on this computer (until you log out)</label>
+    <div class="row" style="margin-top:18px">
+      <button class="btn gold" type="submit">CONNECT</button>
+      <button class="btn" type="button" id="mockBtn">TRY WITH SAMPLE DATA</button>
+    </div>
+  </form>
+  <p class="log err" id="connectErr" hidden></p>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>PIXEL PARTY ADMIN</h1><span class="tag" id="modeTag">LIVE</span>
+    <span class="who" id="who"></span>
+    <button class="btn" id="refreshBtn">REFRESH</button>
+    <button class="btn" id="logoutBtn">DISCONNECT</button>
+  </header>
+  <main>
+    <section class="wide">
+      <h2>OVERVIEW</h2>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <section>
+      <h2>BOARD</h2>
+      <p class="muted">Drag to select an area. Click a square to see who painted it.</p>
+      <div class="board-wrap"><canvas id="board"></canvas><div id="sel"></div></div>
+      <div class="row" style="margin-top:10px">
+        <span class="grow muted" id="selInfo">Nothing selected</span>
+        <button class="btn ice" id="unlockBtn" disabled>END LOCKS</button>
+        <button class="btn red" id="clearBtn" disabled>CLEAR AREA</button>
+      </div>
+      <h2 style="margin-top:16px">ROLL BACK THE BOARD</h2>
+      <p class="muted">After a raid: put every square back to how it was at a moment (in your local time). Banned painters' pixels are skipped.</p>
+      <div class="row"><input type="datetime-local" id="rollAt" class="grow"><button class="btn red" id="rollBtn">ROLL BACK</button></div>
+    </section>
+
+    <section>
+      <h2>RULES</h2>
+      <p class="muted">Changes apply at once; every open page reloads. The board can only grow and stays 16:9 so the wallpaper still fits.</p>
+      <form class="settings" id="settingsForm"></form>
+      <div class="row" style="margin-top:12px"><button class="btn gold" id="saveSettings">SAVE RULES</button></div>
+      <h2 style="margin-top:16px">BLOCKED WORDS</h2>
+      <div class="row"><input id="wordIn" class="grow" placeholder="word to block"><button class="btn" id="wordAdd">ADD</button></div>
+      <p class="muted">Click a word to unblock it.</p>
+      <div class="words" id="words"></div>
+    </section>
+
+    <section>
+      <h2>PLAYERS</h2>
+      <div class="row"><input id="playerQ" class="grow" placeholder="search names"></div>
+      <div class="scroll"><table><thead><tr><th>NAME</th><th class="num">PLACED</th><th class="num">ON BOARD</th><th>LAST PAINT</th><th></th></tr></thead><tbody id="players"></tbody></table></div>
+    </section>
+
+    <section>
+      <h2>CHAT</h2>
+      <div class="row"><span class="grow muted">Newest first. Refreshes every 15 s.</span></div>
+      <div class="scroll"><table><tbody id="msgs"></tbody></table></div>
+    </section>
+
+    <section class="wide">
+      <h2>NOTIFICATIONS</h2>
+      <p class="muted" id="pushInfo"></p>
+      <div class="row"><input id="testName" placeholder="your name" style="width:180px"><button class="btn" id="testWish">SEND ME A TEST WISH</button></div>
+      <div class="row">
+        <input id="nudgeTitle" class="grow" maxlength="60" value="The canvas misses you, {name}">
+        <input id="nudgeBody" class="grow" maxlength="160" value="Your pixels are waiting. Come add a few more before 2027!">
+        <button class="btn gold" id="nudgeBtn">SEND NUDGE</button>
+      </div>
+      <p class="muted">A nudge only goes to people who haven't painted for 2 days, at most 3 per person and 3 days apart. {name} becomes their name.</p>
+      <div class="row">
+        <input id="annTitle" class="grow" maxlength="60" placeholder="Announcement title, e.g. The board just got bigger!">
+        <input id="annBody" class="grow" maxlength="160" placeholder="Message, e.g. 4x the space. Come claim a corner, {name}.">
+        <button class="btn gold" id="annBtn">SEND TO EVERYONE</button>
+      </div>
+      <p class="muted">An announcement goes to everyone who said yes, right away. Use it sparingly: too many and people turn notifications off.</p>
+      <div class="row"><button class="btn red" id="wishAll">SEND THE NEW YEAR WISH TO EVERYONE NOW</button><span class="muted">Normally the scheduled job does this at midnight.</span></div>
+      <p class="log" id="pushLog"></p>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+// Lets the page work only from this computer.
+const LOCAL = ['localhost', '127.0.0.1', '[::1]', ''].includes(location.hostname);
+const $ = s => document.querySelector(s);
+const toast = (t, err) => { const el = $('#toast'); el.textContent = t; el.className = err ? 'err' : ''; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 4200); };
+const esc = s => String(s ?? '');
+const ago = t => { if (!t) return '-'; const m = Math.round((Date.now() - Date.parse(t)) / 60e3); return m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+const PALETTE = Array.from({ length: 256 }, (_, i) => {
+  const r = Math.round(((i >> 5) & 7) * 255 / 7), g = Math.round(((i >> 2) & 7) * 255 / 7), b = (i & 3) * 85;
+  return `rgb(${r},${g},${b})`;
+});
+
+// Dangerous buttons need a second click within 3 s.
+function armed(btn, label, fn) {
+  btn.onclick = async () => {
+    if (!btn.classList.contains('arm')) {
+      btn.dataset.label = btn.textContent; btn.textContent = label || 'CLICK AGAIN TO CONFIRM'; btn.classList.add('arm');
+      btn.t = setTimeout(() => { btn.classList.remove('arm'); btn.textContent = btn.dataset.label; }, 3000);
+      return;
+    }
+    clearTimeout(btn.t); btn.classList.remove('arm'); btn.textContent = btn.dataset.label;
+    btn.disabled = true;
+    try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+  };
+}
+
+let rpc, pushCall, board = null, sel = null, settings = null;
+
+/* ---------------------------------------------------------- connecting */
+
+async function connectLive(url, key, secret) {
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url)) throw new Error('That does not look like a Supabase project URL.');
+  url = url.replace(/\/$/, '');
+  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm');
+  const sb = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
+  pushCall = async body => {
+    if (!secret) throw new Error('Add the push secret when connecting to send notifications.');
+    const r = await fetch(`${url}/functions/v1/new-year-push`, { method: 'POST', headers: { 'x-push-secret': secret, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
+    return r.json();
+  };
+  await rpc('admin_stats');      // proves the key works
+  $('#who').textContent = url.replace('https://', '');
+}
+
+function connectMock() {
+  const w = 96, h = 54, names = ['snowman', 'pine_fan', 'newyear', 'gifter', 'ornament_gal', 'starlight', 'griefer99'];
+  const pixels = [];
+  for (let k = 0; k < 900; k++) pixels.push([Math.floor(Math.random() * w), Math.floor(Math.random() * h), [224, 252, 20, 255, 3][k % 5], names[k % names.length]]);
+  const set = { board_w: w, board_h: h, bank_max: 10, refill_seconds: 25, chat_cooldown_seconds: 3, cap_min: 25, cap_max: 250, lock_votes: 20, lock_minutes: 60, votes_per_day: 5, vote_box_max: 12, frozen_at: '2027-01-01T00:00:00+05:30' };
+  const words = ['spam', 'scam'];
+  const msgs = Array.from({ length: 12 }, (_, i) => ({ id: 40 - i, username: names[i % names.length], body: ['merry christmas all!', 'who made the tree?', 'protect the gifts pls', 'hello from kochi', 'lol'][i % 5], created_at: new Date(Date.now() - i * 400e3).toISOString() }));
+  rpc = async (fn, a = {}) => {
+    switch (fn) {
+      case 'admin_stats': return { players: 214, banned: 1, painters_24h: 87, pixels_24h: 4120, pixels_total: 18833, on_board: pixels.length, messages_24h: 310, locked_now: 96, subscribers: 61, nudgeable: 23, settings: set, words };
+      case 'get_board': return { w: set.board_w, h: set.board_h, pixels, locks: [] };
+      case 'admin_players': return names.filter(n => n.includes(a.p_q || '')).map((n, i) => ({ username: n, pixels_placed: 900 - i * 110, on_board: 130 - i * 15, banned: n === 'griefer99', last_paint: new Date(Date.now() - i * 3600e3).toISOString() }));
+      case 'admin_messages': return msgs;
+      case 'admin_delete_message': msgs.splice(msgs.findIndex(m => m.id === a.p_id), 1); return null;
+      case 'admin_settings': {
+        const nw = a.p.board_w ?? set.board_w, nh = a.p.board_h ?? set.board_h;
+        if (nw < set.board_w) throw new Error('The board can only grow.');
+        Object.assign(set, a.p); return set;
+      }
+      case 'admin_word': if (a.p_add) words.push(a.p_word); else words.splice(words.indexOf(a.p_word), 1); return null;
+      case 'admin_ban': return { banned: a.p_ban, squares_fixed: a.p_wipe ? 42 : 0 };
+      case 'admin_clear_area': case 'admin_unlock_area': case 'admin_rollback': return 17;
+    }
+  };
+  pushCall = async b => ({ kind: b.kind || 'wish', targets: b.only ? 1 : 23, sent: b.only ? 1 : 22, gone: b.only ? 0 : 1, failed: 0 });
+  $('#modeTag').textContent = 'SAMPLE DATA'; $('#who').textContent = 'nothing here is real';
+}
+
+$('#connectForm').onsubmit = async e => {
+  e.preventDefault();
+  const err = $('#connectErr'); err.hidden = true;
+  try {
+    await connectLive($('#url').value.trim(), $('#key').value.trim(), $('#pushSecret').value.trim());
+    const creds = JSON.stringify({ url: $('#url').value.trim(), key: $('#key').value.trim(), secret: $('#pushSecret').value.trim() });
+    sessionStorage.setItem('tpa', creds);
+    if ($('#remember').checked) localStorage.setItem('tpa', creds); else localStorage.removeItem('tpa');
+    start();
+  } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+};
+$('#mockBtn').onclick = () => { connectMock(); start(); };
+$('#logoutBtn').onclick = () => { sessionStorage.removeItem('tpa'); localStorage.removeItem('tpa'); location.reload(); };
+$('#refreshBtn').onclick = () => refreshAll();
+
+/* ---------------------------------------------------------------- views */
+
+async function refreshStats() {
+  const s = await rpc('admin_stats');
+  settings = s.settings;
+  const cells = [
+    ['players', 'players'], ['painters_24h', 'painted in 24 h'], ['pixels_24h', 'pixels in 24 h'], ['on_board', 'squares painted'],
+    ['pixels_total', 'pixels ever'], ['messages_24h', 'messages in 24 h'], ['locked_now', 'squares locked'], ['subscribers', 'want the wish'], ['banned', 'banned'],
+  ];
+  $('#stats').replaceChildren(...cells.map(([k, l]) => {
+    const d = document.createElement('div'); d.className = 'stat';
+    const b = document.createElement('b'); b.textContent = Number(s[k] ?? 0).toLocaleString();
+    const sp = document.createElement('span'); sp.textContent = l;
+    d.append(b, sp); return d;
+  }));
+  $('#pushInfo').textContent = `${s.subscribers} people want the New Year wish. ${s.nudgeable} can get a nudge right now.`;
+  renderSettings(); renderWords(s.words);
+}
+
+function renderSettings() {
+  const f = $('#settingsForm'); f.replaceChildren();
+  const add = (label, el) => { const l = document.createElement('label'); l.textContent = label; f.append(l, el); };
+  const sizes = document.createElement('select'); sizes.id = 's_size';
+  for (const [w, h] of [[96, 54], [128, 72], [160, 90], [192, 108], [240, 135], [320, 180], [384, 216], [480, 270]]) {
+    if (w < settings.board_w) continue;
+    const o = document.createElement('option'); o.value = `${w}x${h}`; o.textContent = `${w} × ${h}${w === settings.board_w ? ' (now)' : ''}`; sizes.append(o);
+  }
+  add('Board size', sizes);
+  const nums = [['bank_max', 'Pixels you can hold'], ['refill_seconds', 'Seconds per new pixel'], ['cap_min', 'Daily cap, lowest'], ['cap_max', 'Daily cap, highest'],
+    ['lock_votes', 'Votes to lock art'], ['lock_minutes', 'Lock lasts (minutes)'], ['votes_per_day', 'Votes per person a day'], ['vote_box_max', 'Biggest vote box (side)'], ['chat_cooldown_seconds', 'Seconds between messages']];
+  for (const [k, l] of nums) { const i = document.createElement('input'); i.type = 'number'; i.min = 0; i.id = 's_' + k; i.value = settings[k]; add(l, i); }
+  const fz = document.createElement('input'); fz.id = 's_frozen'; fz.value = settings.frozen_at; add('Canvas freezes at', fz);
+}
+
+$('#saveSettings').onclick = async () => {
+  const p = {};
+  const [w, h] = $('#s_size').value.split('x').map(Number);
+  if (w !== settings.board_w) { p.board_w = w; p.board_h = h; }
+  for (const k of ['bank_max', 'refill_seconds', 'cap_min', 'cap_max', 'lock_votes', 'lock_minutes', 'votes_per_day', 'vote_box_max', 'chat_cooldown_seconds']) {
+    const v = Number($('#s_' + k).value); if (v !== settings[k]) p[k] = v;
+  }
+  if ($('#s_frozen').value !== settings.frozen_at) p.frozen_at = $('#s_frozen').value;
+  if (!Object.keys(p).length) return toast('Nothing changed.');
+  try { await rpc('admin_settings', { p }); toast(p.board_w ? `Board is now ${w} × ${h}. Open pages reload on their own.` : 'Rules saved.'); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+};
+
+function renderWords(list) {
+  $('#words').replaceChildren(...list.map(wd => {
+    const b = document.createElement('button'); b.textContent = wd; b.title = 'Unblock';
+    b.onclick = async () => { await rpc('admin_word', { p_word: wd, p_add: false }); refreshStats(); };
+    return b;
+  }));
+}
+$('#wordAdd').onclick = async () => { const v = $('#wordIn').value.trim(); if (!v) return; await rpc('admin_word', { p_word: v, p_add: true }); $('#wordIn').value = ''; refreshStats(); };
+
+async function refreshPlayers() {
+  const list = await rpc('admin_players', { p_q: $('#playerQ').value.trim(), p_limit: 200 });
+  $('#players').replaceChildren(...list.map(p => {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td'); name.textContent = p.username;
+    if (p.banned) { const t = document.createElement('span'); t.className = 'ban-tag'; t.textContent = ' BANNED'; name.append(t); }
+    const c = (v, cls) => { const td = document.createElement('td'); td.textContent = v; if (cls) td.className = cls; return td; };
+    const act = document.createElement('td'); act.style.whiteSpace = 'nowrap';
+    if (p.banned) {
+      const u = document.createElement('button'); u.className = 'btn'; u.textContent = 'UNBAN';
+      armed(u, 'CONFIRM UNBAN', async () => { await rpc('admin_ban', { p_name: p.username, p_ban: false, p_wipe: false }); toast(`${p.username} can paint again.`); refreshPlayers(); });
+      act.append(u);
+    } else {
+      const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'BAN';
+      armed(b, 'CONFIRM BAN', async () => { await rpc('admin_ban', { p_name: p.username, p_ban: true, p_wipe: false }); toast(`${p.username} is banned.`); refreshPlayers(); });
+      const bw = document.createElement('button'); bw.className = 'btn red'; bw.textContent = 'BAN + UNDO ART'; bw.style.marginLeft = '6px';
+      armed(bw, 'CONFIRM', async () => { const r = await rpc('admin_ban', { p_name: p.username, p_ban: true, p_wipe: true }); toast(`${p.username} banned, ${r.squares_fixed} squares put back, chat removed.`); refreshAll(); });
+      act.append(b, bw);
+    }
+    tr.append(name, c(p.pixels_placed, 'num'), c(p.on_board, 'num'), c(ago(p.last_paint)), act);
+    return tr;
+  }));
+}
+let pq = 0; $('#playerQ').oninput = () => { clearTimeout(pq); pq = setTimeout(refreshPlayers, 250); };
+
+async function refreshMsgs() {
+  const list = await rpc('admin_messages', { p_limit: 150 });
+  $('#msgs').replaceChildren(...list.map(m => {
+    const tr = document.createElement('tr');
+    const who = document.createElement('td'); who.textContent = m.username; who.style.color = 'var(--gold)'; who.style.whiteSpace = 'nowrap';
+    const body = document.createElement('td'); body.textContent = m.body; body.className = 'grow';
+    const when = document.createElement('td'); when.textContent = ago(m.created_at); when.className = 'muted'; when.style.whiteSpace = 'nowrap';
+    const act = document.createElement('td');
+    const del = document.createElement('button'); del.className = 'btn'; del.textContent = 'DELETE';
+    del.onclick = async () => { await rpc('admin_delete_message', { p_id: m.id }); tr.remove(); };
+    act.append(del); tr.append(who, body, when, act); return tr;
+  }));
+}
+
+/* ---------------------------------------------------------------- board */
+
+const cv = $('#board'), ctx = cv.getContext('2d');
+async function refreshBoard() {
+  board = await rpc('get_board');
+  cv.width = board.w; cv.height = board.h;
+  ctx.fillStyle = '#111'; ctx.fillRect(0, 0, board.w, board.h);
+  board.owner = new Map();
+  for (const [x, y, c, u] of board.pixels) { ctx.fillStyle = PALETTE[c]; ctx.fillRect(x, y, 1, 1); board.owner.set(y * board.w + x, u); }
+  sel = null; drawSel();
+}
+const cellAt = e => { const r = cv.getBoundingClientRect(); return { x: Math.min(board.w - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * board.w))), y: Math.min(board.h - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * board.h))) }; };
+let drag = null;
+cv.addEventListener('pointerdown', e => { if (!board) return; cv.setPointerCapture(e.pointerId); drag = cellAt(e); sel = { x0: drag.x, y0: drag.y, x1: drag.x, y1: drag.y }; drawSel(); });
+cv.addEventListener('pointermove', e => { if (!drag) return; const c = cellAt(e); sel = { x0: Math.min(drag.x, c.x), y0: Math.min(drag.y, c.y), x1: Math.max(drag.x, c.x), y1: Math.max(drag.y, c.y) }; drawSel(); });
+cv.addEventListener('pointerup', () => { drag = null; });
+function drawSel() {
+  const box = $('#sel'), on = !!sel;
+  $('#clearBtn').disabled = $('#unlockBtn').disabled = !on;
+  if (!on) { box.style.display = 'none'; $('#selInfo').textContent = 'Nothing selected'; return; }
+  const k = cv.clientWidth / board.w;
+  Object.assign(box.style, { display: 'block', left: sel.x0 * k + 'px', top: sel.y0 * k + 'px', width: (sel.x1 - sel.x0 + 1) * k + 'px', height: (sel.y1 - sel.y0 + 1) * k + 'px' });
+  const one = sel.x0 === sel.x1 && sel.y0 === sel.y1;
+  $('#selInfo').textContent = one
+    ? `(${sel.x0}, ${sel.y0}) ${board.owner.get(sel.y0 * board.w + sel.x0) ? 'painted by ' + board.owner.get(sel.y0 * board.w + sel.x0) : 'empty'}`
+    : `${sel.x1 - sel.x0 + 1} × ${sel.y1 - sel.y0 + 1} from (${sel.x0}, ${sel.y0})`;
+}
+addEventListener('resize', drawSel);
+armed($('#clearBtn'), 'CONFIRM CLEAR', async () => { const n = await rpc('admin_clear_area', { p_x0: sel.x0, p_y0: sel.y0, p_x1: sel.x1, p_y1: sel.y1 }); toast(`${n} squares cleared.`); refreshBoard(); });
+armed($('#unlockBtn'), 'CONFIRM', async () => { const n = await rpc('admin_unlock_area', { p_x0: sel.x0, p_y0: sel.y0, p_x1: sel.x1, p_y1: sel.y1 }); toast(`${n} locks ended.`); });
+armed($('#rollBtn'), 'CONFIRM ROLL BACK', async () => {
+  const v = $('#rollAt').value; if (!v) throw new Error('Pick a date and time first.');
+  const n = await rpc('admin_rollback', { p_at: new Date(v).toISOString() });
+  toast(`Board rolled back: ${n} squares painted as of ${new Date(v).toLocaleString()}.`); refreshAll();
+});
+
+/* --------------------------------------------------------- notifications */
+
+const pushLog = r => { $('#pushLog').textContent = `${r.kind}: ${r.targets} people, ${r.sent} sent, ${r.gone} unsubscribed, ${r.failed} failed`; };
+$('#testWish').onclick = async () => { const n = $('#testName').value.trim(); if (!n) return toast('Type your own player name.', true); try { pushLog(await pushCall({ kind: 'wish', only: n })); } catch (e) { toast(e.message, true); } };
+armed($('#nudgeBtn'), 'CONFIRM NUDGE', async () => { pushLog(await pushCall({ kind: 'nudge', title: $('#nudgeTitle').value, body: $('#nudgeBody').value })); refreshStats(); });
+armed($('#wishAll'), 'REALLY SEND TO EVERYONE?', async () => { pushLog(await pushCall({ kind: 'wish' })); });
+armed($('#annBtn'), 'CONFIRM: SEND TO ALL', async () => {
+  const title = $('#annTitle').value.trim(), body = $('#annBody').value.trim();
+  if (!title || !body) throw new Error('Write a title and a message first.');
+  pushLog(await pushCall({ kind: 'announce', title, body }));
+});
+
+/* ---------------------------------------------------------------- start */
+
+async function refreshAll() {
+  try { await Promise.all([refreshStats(), refreshBoard(), refreshPlayers(), refreshMsgs()]); }
+  catch (e) { toast(e.message, true); }
+}
+function start() {
+  $('#connect').hidden = true; $('#app').hidden = false;
+  refreshAll();
+  setInterval(() => { refreshMsgs().catch(() => {}); refreshStats().catch(() => {}); }, 15000);
+}
+
+if (!LOCAL) {
+  document.body.innerHTML = '<p style="padding:40px;font-family:monospace">This admin page only runs on your own computer (localhost). Open it from tools/party-admin with a local server.</p>';
+} else {
+  const saved = JSON.parse(sessionStorage.getItem('tpa') || localStorage.getItem('tpa') || 'null');
+  if (saved) connectLive(saved.url, saved.key, saved.secret).then(start).catch(() => { sessionStorage.removeItem('tpa'); localStorage.removeItem('tpa'); });
+  if (location.search.includes('sample')) { connectMock(); start(); }
+}
+</script>
+</body>
+</html>
