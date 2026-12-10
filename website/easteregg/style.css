@@ -746,3 +746,58 @@ canvas.avatars { position: absolute; left: 0; top: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
 }
+
+/* ----------------------------------------------------------- share card -- */
+
+.card-btn { color: var(--gold); }
+.card-btn:hover { border-color: var(--gold); }
+.card-btn[aria-pressed="true"] { background: var(--gold); color: #000; border-color: var(--gold); }
+.carding .stage { cursor: cell; }
+.vote-box.short { border-color: var(--red); background: rgba(229, 22, 27, .16); }
+.vote-box.short .dims { background: var(--red); color: #fff; }
+
+.card-dlg {
+  width: min(760px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+  padding: 0 16px 16px;
+  background: var(--panel); color: var(--ink);
+  border: 2px solid var(--gold); box-shadow: 6px 6px 0 var(--red);
+}
+.card-dlg::backdrop { background: rgba(0, 0, 0, .8); }
+.card-dlg .sheet-head { padding: 12px 0 10px; }
+.card-dlg .sheet-x { display: grid; place-items: center; }
+.card-body { display: grid; grid-template-columns: minmax(0, 380px) 1fr; gap: 22px; align-items: start; }
+.card-stage { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 8px; align-items: center; }
+.card-flip {
+  height: 64px; padding: 0; background: var(--raise); border: 2px solid var(--line-hi);
+  font: 28px/1 var(--mono); color: var(--gold);
+}
+.card-flip:hover { border-color: var(--gold); }
+.card-which { grid-column: 1 / -1; margin: 4px 0 0; text-align: center; font: 8px/1 var(--px); color: var(--muted); }
+.card-preview { background: #000; border: 2px solid var(--line-hi); line-height: 0; }
+.card-preview canvas { width: 100%; height: auto; aspect-ratio: 9 / 16; }
+.card-controls { display: flex; flex-direction: column; min-width: 0; }
+.card-label { margin: 0 0 8px; font: 8px/1 var(--px); color: var(--muted); }
+.card-name {
+  height: 44px; padding: 0 12px; margin-bottom: 6px;
+  background: #000; border: 2px solid var(--line-hi);
+  font: 600 16px/1 var(--mono);
+}
+.card-name:focus { border-color: var(--gold); outline: none; }
+.card-note { margin: 0 0 18px; font-size: 12px; color: var(--muted); }
+.card-themes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.card-themes button { width: 36px; height: 36px; padding: 0; border: 2px solid #000; box-shadow: 0 0 0 2px var(--line-hi); }
+.card-themes button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.card-themes .from-art {
+  background: conic-gradient(#E5161B 0 25%, #F5B800 0 50%, #5FD3F3 0 75%, #9B5CFF 0);
+}
+.card-actions { display: grid; gap: 8px; }
+.card-tag { margin: 16px 0 0; font-size: 12px; color: var(--muted); }
+.card-tag b { color: var(--gold); }
+
+@media (max-width: 620px) {
+  .card-body { grid-template-columns: 1fr; gap: 14px; }
+  .card-stage { width: min(330px, 92vw); justify-self: center; }
+}
+.card-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 18px; }
+.card-styles .btn { padding: 0 4px; font: 8px/1 var(--px); }
+.card-styles .btn[aria-pressed="true"] { background: var(--gold); color: #000; border-color: var(--gold); }

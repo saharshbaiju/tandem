@@ -60,6 +60,10 @@ function sprite(look, frame, blink) {
   return c;
 }
 
+// The sprite itself, one canvas pixel per art pixel (for the share card,
+// which scales it up in whole pixels).
+export function avatarSprite(look) { return sprite(parseLook(look), 0, false); }
+
 // For the avatar picker: draw a look into a canvas, px css pixels per art pixel.
 export function drawAvatarPreview(canvas, look, px = 4) {
   const DPR = Math.max(1, Math.min(3, devicePixelRatio || 1));

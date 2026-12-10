@@ -3,11 +3,12 @@
 // With no Supabase config it runs a local demo backend so the page always works.
 
 import { CONFIG } from './config.js';
-import { sfx, cycleSound, soundMode, resumeOnGesture } from './sound.js?v=25';
-import { createAvatars, defaultLook, drawAvatarPreview, AVATAR_PRESETS, AVATAR_TINTS } from './avatars.js?v=25';
+import { sfx, cycleSound, soundMode, resumeOnGesture } from './sound.js?v=26';
+import { createAvatars, defaultLook, drawAvatarPreview, avatarSprite, AVATAR_PRESETS, AVATAR_TINTS } from './avatars.js?v=26';
+import { drawCard, loadCardFonts, THEMES, STYLES, HASHTAG, PARTY_URL } from './card.js?v=26';
 
 // Bumped on every release: pages on an older build see a newer one online and offer a reload.
-const BUILD = 25;
+const BUILD = 26;
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -59,6 +60,7 @@ const S = {
   votes: [],              // { x0, y0, x1, y1, voter, t }
   heat: new Map(),        // cell index -> distinct voters still counting
   voteMode: false, box: null, boxAnchor: null,
+  cardMode: false,        // choosing an area for a share card (same box tool as voting)
 };
 const LOCK_INK = '#9FE8FF';
 
@@ -806,6 +808,15 @@ function drawMarks() {
     }
     mctx.globalAlpha = 1;
   }
+  // choosing a card area: a dot on each of your squares, so you can find your art
+  if (S.cardMode && S.me) {
+    for (let i = 0; i < S.owners.length; i++) {
+      if (S.owners[i] !== S.me.username) continue;
+      const v = S.cells[i], light = v >= 0 && (v >> 5) + ((v >> 2) & 7) * 2 + (v & 3) > 12;
+      mctx.fillStyle = light ? '#000000' : '#FFFFFF';
+      mctx.fillRect((i % S.w) * MARK + 1, Math.floor(i / S.w) * MARK + 1, 2, 2);
+    }
+  }
   // locked squares: an ice outline around each locked region
   mctx.fillStyle = LOCK_INK;
   for (const [i, l] of S.locks) {
@@ -902,8 +913,9 @@ function drawReticle() {
 
 /* ------------------------------------------------------------ vote mode */
 
+function boxing() { return S.voteMode || S.cardMode; }
 function normBox(ax, ay, bx, by) {
-  const m = S.voteBoxMax - 1;
+  const m = S.cardMode ? Math.max(S.w, S.h) : S.voteBoxMax - 1;
   bx = clamp(bx, ax - m, ax + m); by = clamp(by, ay - m, ay + m);
   return { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
 }
@@ -915,7 +927,15 @@ function drawBox() {
   el.style.transform = `translate(${S.tx + b.x0 * S.scale - 2}px, ${S.ty + b.y0 * S.scale - 2}px)`;
   el.style.width = (b.x1 - b.x0 + 1) * S.scale + 4 + 'px';
   el.style.height = (b.y1 - b.y0 + 1) * S.scale + 4 + 'px';
-  el.innerHTML = `<span class="dims">${b.x1 - b.x0 + 1}×${b.y1 - b.y0 + 1}</span>`;
+  const dims = `${b.x1 - b.x0 + 1}×${b.y1 - b.y0 + 1}`;
+  if (S.cardMode) {
+    const mine = countMine(b), ok = mine >= CARD_MIN_MINE;
+    el.classList.toggle('short', !ok);
+    el.innerHTML = `<span class="dims">${dims} · ${mine} YOURS${ok ? '' : ` (NEED ${CARD_MIN_MINE})`}</span>`;
+  } else {
+    el.classList.remove('short');
+    el.innerHTML = `<span class="dims">${dims}</span>`;
+  }
 }
 
 function votesLeft() { return Math.max(0, S.votesPerDay - S.dayVotes); }
@@ -923,6 +943,7 @@ function votesLeft() { return Math.max(0, S.votesPerDay - S.dayVotes); }
 function setVoteMode(on) {
   if (on && !S.me) return openJoin();
   if (on && votesLeft() < 1) return toast(`You've used your ${S.votesPerDay} votes for today.`);
+  if (on && S.cardMode) setCardMode(false);
   S.voteMode = on; S.box = null; S.boxAnchor = null;
   document.body.classList.toggle('voting', on);
   $('#voteBtn').setAttribute('aria-pressed', String(on));
@@ -979,6 +1000,196 @@ async function castVote(b) {
   }
 }
 
+/* ----------------------------------------------------------- share card */
+// Pick an area of the board with at least CARD_MIN_MINE of your own pixels in
+// it and get a 1080 x 1920 story card of it (card.js draws it), with your
+// name, avatar and a QR code back to the party.
+
+const CARD_MIN_MINE = 5;
+let cardBox = null;
+
+function countMine(b) {
+  if (!S.me) return 0;
+  let n = 0;
+  for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) if (S.owners[y * S.w + x] === S.me.username) n++;
+  return n;
+}
+function myPixelCount() { return S.me ? S.owners.reduce((n, o) => n + (o === S.me.username), 0) : 0; }
+
+function setCardMode(on) {
+  if (on && !S.me) return openJoin();
+  if (on && myPixelCount() < CARD_MIN_MINE) return toast(`Paint at least ${CARD_MIN_MINE} pixels first, then make a card of your art.`);
+  if (on && S.voteMode) setVoteMode(false);
+  S.cardMode = on; S.box = null; S.boxAnchor = null;
+  document.body.classList.toggle('carding', on);
+  $('#cardBtn').setAttribute('aria-pressed', String(on));
+  $('#cardBtnText').textContent = on ? 'CANCEL' : 'SHARE CARD';
+  $('#voteHint').hidden = !on;
+  if (on) $('#voteHint').textContent = TOUCH
+    ? `Middle button at two corners, or drag. At least ${CARD_MIN_MINE} of your pixels inside.`
+    : `Drag a box over your art. At least ${CARD_MIN_MINE} of your pixels inside. Esc to cancel.`;
+  drawMarks(); drawBox();
+}
+
+function askCard() {
+  const b = S.box;
+  if (!b) return;
+  if (countMine(b) < CARD_MIN_MINE) {
+    toast(`Only ${countMine(b)} of your pixels in there. Include at least ${CARD_MIN_MINE}.`, 'err');
+    S.boxAnchor = null;
+    return;
+  }
+  cardBox = b;
+  setCardMode(false);
+  openCard();
+}
+
+// What goes on the card, from the board as it is now.
+function cardData(b) {
+  const counts = new Map(), byIndex = new Map(), painters = new Set();
+  let mine = 0;
+  for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) {
+    const i = y * S.w + x, v = S.cells[i];
+    if (v < 0) continue;
+    counts.set(PALETTE[v][0], (counts.get(PALETTE[v][0]) || 0) + 1);
+    byIndex.set(v, (byIndex.get(v) || 0) + 1);
+    if (S.owners[i]) painters.add(S.owners[i]);
+    if (S.owners[i] === S.me.username) mine++;
+  }
+  const top = [...byIndex].sort((p, q) => q[1] - p[1])[0][0];
+  const name = ($('#cardName').value.trim() || S.me.username).slice(0, 24);
+  return {
+    name, handle: name.toLowerCase() === S.me.username.toLowerCase() ? '' : S.me.username,
+    avatar: avatarSprite(myLook()),
+    art: {
+      x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: b.y1 - b.y0 + 1,
+      color: (gx, gy) => { const v = S.cells[(b.y0 + gy) * S.w + b.x0 + gx]; return v < 0 ? emptyColor(b.x0 + gx, b.y0 + gy) : PALETTE[v][0]; },
+    },
+    counts,
+    stats: {
+      mine, total: S.me.pixels_placed ?? myPixelCount(), colours: byIndex.size, painters: painters.size,
+      top: { hex: PALETTE[top][0], name: PALETTE[top][1] },
+    },
+    theme: localStorage.getItem('tpp-card-theme') || 'art',
+    style: cardStyle(),
+    logo: { grid: SPRITES.tandem, ink: INK },
+  };
+}
+
+// Saved style, or the first one (also for a style that no longer exists).
+function cardStyle() {
+  const st = localStorage.getItem('tpp-card-style');
+  return STYLES.some(x => x.id === st) ? st : STYLES[0].id;
+}
+
+function setCardStyle(id) {
+  localStorage.setItem('tpp-card-style', id);
+  sfx('pick');
+  showCardStyle();
+  renderCard();
+}
+function flipStyle(step) {
+  const i = STYLES.findIndex(x => x.id === cardStyle());
+  setCardStyle(STYLES[(i + step + STYLES.length) % STYLES.length].id);
+}
+// Mark the current design in the buttons and under the preview.
+function showCardStyle() {
+  const id = cardStyle(), i = STYLES.findIndex(x => x.id === id);
+  $$('#cardStyles button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.style === id)));
+  $('#cardWhich').textContent = `${i + 1}/${STYLES.length} · ${STYLES[i].name.toUpperCase()}`;
+}
+
+function renderCard() {
+  if (!cardBox || !S.me) return;
+  drawCard($('#cardCanvas'), cardData(cardBox));
+}
+
+async function openCard() {
+  const dlg = $('#cardDlg');
+  if (!$('#cardName').value) $('#cardName').value = localStorage.getItem('tpp-card-name') || S.me.username;
+  const theme = localStorage.getItem('tpp-card-theme') || 'art';
+  showCardStyle();
+  $$('#cardThemes button').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.theme === theme)));
+  dlg.showModal();
+  await loadCardFonts();
+  renderCard();
+}
+
+function cardBlob() { return new Promise(res => $('#cardCanvas').toBlob(res, 'image/png')); }
+
+async function shareCard() {
+  const blob = await cardBlob();
+  const file = new File([blob], 'tandem-pixel-party-card.png', { type: 'image/png' });
+  const text = `My art on the Tandem Pixel Party ${HASHTAG}\n${PARTY_URL}`;
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], text }); sfx('vote'); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  downloadCard(blob);
+}
+async function downloadCard(blob) {
+  blob ||= await cardBlob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'tandem-pixel-party-card.png';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(`Card saved. Post it with ${HASHTAG}`);
+}
+
+function setupCard() {
+  $('#cardBtn').onclick = () => setCardMode(!S.cardMode);
+  const styles = $('#cardStyles');
+  STYLES.forEach(st => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn small'; b.dataset.style = st.id; b.textContent = st.name.toUpperCase();
+    b.onclick = () => setCardStyle(st.id);
+    styles.append(b);
+  });
+  // side arrows, arrow keys and a swipe on the preview flip through the designs
+  $('#cardPrev').onclick = () => flipStyle(-1);
+  $('#cardNext').onclick = () => flipStyle(1);
+  $('#cardDlg').addEventListener('keydown', e => {
+    if (e.target.closest('input')) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); flipStyle(-1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); flipStyle(1); }
+  });
+  let swipe = null;
+  const prev = $('.card-preview');
+  prev.addEventListener('pointerdown', e => { swipe = { x: e.clientX, y: e.clientY }; });
+  prev.addEventListener('pointerup', e => {
+    if (!swipe) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) flipStyle(dx < 0 ? 1 : -1);
+  });
+  prev.style.touchAction = 'pan-y';
+  const themes = $('#cardThemes');
+  THEMES.forEach(t => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.theme = t.id; b.title = t.name; b.setAttribute('aria-label', t.name);
+    if (t.accent) b.style.background = t.accent; else b.classList.add('from-art');
+    b.onclick = () => {
+      localStorage.setItem('tpp-card-theme', t.id);
+      $$('button', themes).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      sfx('pick'); renderCard();
+    };
+    themes.append(b);
+  });
+  let typing = 0;
+  $('#cardName').addEventListener('input', () => {
+    clearTimeout(typing);
+    typing = setTimeout(() => { localStorage.setItem('tpp-card-name', $('#cardName').value.trim()); renderCard(); }, 120);
+  });
+  // Web Share with files works on phones; desktops get the download only.
+  const probe = new File([''], 'x.png', { type: 'image/png' });
+  $('#cardShare').hidden = !navigator.canShare?.({ files: [probe] });
+  $('#cardShare').onclick = shareCard;
+  $('#cardSave').onclick = () => downloadCard();
+  $('#cardAgain').onclick = () => { $('#cardDlg').close(); setCardMode(true); };
+  $('#cardClose').onclick = () => $('#cardDlg').close();
+}
+
 /* --------------------------------------------------------------- input */
 
 const pointers = new Map();
@@ -993,7 +1204,7 @@ stage.addEventListener('pointerdown', e => {
   if (pointers.size === 1) {
     gestureHadPinch = false;
     drag = { x: pt(e).x, y: pt(e).y, tx: S.tx, ty: S.ty, moved: false };
-    const c = S.voteMode && e.button === 0 ? cellAt(pt(e).x, pt(e).y) : null;
+    const c = boxing() && e.button === 0 ? cellAt(pt(e).x, pt(e).y) : null;
     if (c) { drag.anchor = c; closeVoteBar(); }
   } else if (pointers.size === 2) {
     gestureHadPinch = true;
@@ -1043,7 +1254,7 @@ function endPointer(e) {
   if (drag?.anchor) {
     if (!S.box) S.box = normBox(drag.anchor.x, drag.anchor.y, drag.anchor.x, drag.anchor.y);
     drag = null; drawBox();
-    if (e.type === 'pointerup') askVote();
+    if (e.type === 'pointerup') S.cardMode ? askCard() : askVote();
     return;
   }
   const tapped = drag && !drag.moved && !gestureHadPinch && e.type === 'pointerup';
@@ -1086,6 +1297,7 @@ stage.addEventListener('keydown', e => {
 addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, dialog')) return;
   if (e.key === 'Escape' && S.voteMode) { setVoteMode(false); return; }
+  if (e.key === 'Escape' && S.cardMode) { setCardMode(false); return; }
   if (e.key === 'Escape' && S.pickMode) { setPickMode(false); return; }
   const { W, H } = stageSize();
   if (e.key === '+' || e.key === '=') zoomAt(W / 2, H / 2, S.scale * 1.4);
@@ -1300,7 +1512,7 @@ function moveCursor(dx, dy) {
   const c = cursor();
   S.hover = null;
   S.sel = { x: clamp(c.x + dx, 0, S.w - 1), y: clamp(c.y + dy, 0, S.h - 1) };
-  if (S.voteMode && S.boxAnchor) {
+  if (boxing() && S.boxAnchor) {
     S.box = normBox(S.boxAnchor.x, S.boxAnchor.y, S.sel.x, S.sel.y);
     S.sel = { x: S.box.x0 === S.boxAnchor.x ? S.box.x1 : S.box.x0, y: S.box.y0 === S.boxAnchor.y ? S.box.y1 : S.box.y0 };
   }
@@ -1349,7 +1561,7 @@ function setupPad() {
     if (!S.me) return openJoin();
     const c = cursor();
     drawReticle();
-    if (S.voteMode) { votePress(); return; }
+    if (boxing()) { votePress(); return; }
     place(c.x, c.y);
   });
   a.addEventListener('pointercancel', () => { clearTimeout(longT); a.classList.remove('pressed'); });
@@ -1366,7 +1578,7 @@ function votePress() {
     toast('First corner set. Move to the opposite corner and press the middle button again.');
   } else {
     S.box = normBox(S.boxAnchor.x, S.boxAnchor.y, c.x, c.y); drawBox();
-    askVote();
+    S.cardMode ? askCard() : askVote();
   }
 }
 
@@ -2334,6 +2546,7 @@ async function boot() {
   api.on('vote', v => { S.votes.push({ x0: v.x0, y0: v.y0, x1: v.x1, y1: v.y1, voter: v.voter, t: Date.parse(v.created_at) }); computeHeat(); drawReticle(); });
   api.on('lock', l => { S.locks.set(l.y * S.w + l.x, { lockedAt: Date.parse(l.locked_at), until: Date.parse(l.until) }); computeHeat(); drawReticle(); });
   $('#voteBtn').onclick = () => setVoteMode(!S.voteMode);
+  setupCard();
   setInterval(() => { computeHeat(); drawReticle(); }, 20000); // locks run out, old votes age away
 
   await reloadBoard();
