@@ -1,26 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="840" height="300" viewBox="0 0 840 300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-label="Tandem downloads by version, 2,579 in all">
-<text x="24" y="34" font-size="26" font-weight="700" fill="#1f2328">2,579 downloads</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="300" viewBox="0 0 840 300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-label="Tandem downloads by version, 3,608 in all">
+<text x="24" y="34" font-size="26" font-weight="700" fill="#1f2328">3,608 downloads</text>
 <text x="24" y="56" font-size="14" fill="#59636e">by version, from GitHub Releases</text>
 <line x1="24" x2="816" y1="256" y2="256" stroke="#d1d9e0"/>
-<rect x="39.8" y="254.0" width="81.5" height="2.0" rx="2" fill="#1f2328"/>
-<text x="80.6" y="246.0" font-size="13" text-anchor="middle" fill="#1f2328">3</text>
-<text x="80.6" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.3</text>
-<rect x="153.0" y="253.4" width="81.5" height="2.6" rx="2" fill="#1f2328"/>
-<text x="193.7" y="245.4" font-size="13" text-anchor="middle" fill="#1f2328">18</text>
-<text x="193.7" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.4</text>
-<rect x="266.1" y="247.1" width="81.5" height="8.9" rx="2" fill="#1f2328"/>
-<text x="306.9" y="239.1" font-size="13" text-anchor="middle" fill="#1f2328">61</text>
-<text x="306.9" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.5</text>
-<rect x="379.3" y="172.7" width="81.5" height="83.3" rx="2" fill="#1f2328"/>
-<text x="420.0" y="164.7" font-size="13" text-anchor="middle" fill="#1f2328">572</text>
-<text x="420.0" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.6</text>
-<rect x="492.4" y="166.8" width="81.5" height="89.2" rx="2" fill="#1f2328"/>
-<text x="533.1" y="158.8" font-size="13" text-anchor="middle" fill="#1f2328">613</text>
-<text x="533.1" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.7</text>
-<rect x="605.6" y="243.0" width="81.5" height="13.0" rx="2" fill="#1f2328"/>
-<text x="646.3" y="235.0" font-size="13" text-anchor="middle" fill="#1f2328">89</text>
-<text x="646.3" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.8</text>
-<rect x="718.7" y="78.0" width="81.5" height="178.0" rx="2" fill="#1f2328"/>
-<text x="759.4" y="70.0" font-size="13" text-anchor="middle" fill="#1f2328">1,223</text>
-<text x="759.4" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.9</text>
+<rect x="37.9" y="254.0" width="71.3" height="2.0" rx="2" fill="#1f2328"/>
+<text x="73.5" y="246.0" font-size="13" text-anchor="middle" fill="#1f2328">3</text>
+<text x="73.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.3</text>
+<rect x="136.9" y="253.9" width="71.3" height="2.1" rx="2" fill="#1f2328"/>
+<text x="172.5" y="245.9" font-size="13" text-anchor="middle" fill="#1f2328">18</text>
+<text x="172.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.4</text>
+<rect x="235.9" y="248.9" width="71.3" height="7.1" rx="2" fill="#1f2328"/>
+<text x="271.5" y="240.9" font-size="13" text-anchor="middle" fill="#1f2328">61</text>
+<text x="271.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.5</text>
+<rect x="334.9" y="189.3" width="71.3" height="66.7" rx="2" fill="#1f2328"/>
+<text x="370.5" y="181.3" font-size="13" text-anchor="middle" fill="#1f2328">572</text>
+<text x="370.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.6</text>
+<rect x="433.9" y="183.3" width="71.3" height="72.7" rx="2" fill="#1f2328"/>
+<text x="469.5" y="175.3" font-size="13" text-anchor="middle" fill="#1f2328">623</text>
+<text x="469.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.7</text>
+<rect x="532.9" y="245.2" width="71.3" height="10.8" rx="2" fill="#1f2328"/>
+<text x="568.5" y="237.2" font-size="13" text-anchor="middle" fill="#1f2328">93</text>
+<text x="568.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.8</text>
+<rect x="631.9" y="78.0" width="71.3" height="178.0" rx="2" fill="#1f2328"/>
+<text x="667.5" y="70.0" font-size="13" text-anchor="middle" fill="#1f2328">1,526</text>
+<text x="667.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.9</text>
+<rect x="730.9" y="172.9" width="71.3" height="83.1" rx="2" fill="#1f2328"/>
+<text x="766.5" y="164.9" font-size="13" text-anchor="middle" fill="#1f2328">712</text>
+<text x="766.5" y="280" font-size="13" text-anchor="middle" fill="#59636e">0.10</text>
 </svg>

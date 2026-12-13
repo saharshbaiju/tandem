@@ -402,13 +402,10 @@ tests/                   unit tests (python3 -m unittest discover -s tests; not 
 
 ## Roadmap
 
-- RTP over UDP with forward error correction for lossy Wi-Fi (TCP stays for USB)
-- HEVC decoding in the app
-- niri, once a niri release can create virtual outputs (the work is ready and
-  waiting on [niri pull request #3800](https://github.com/niri-wm/niri/pull/3800))
-- Sway and other wlroots compositors
-- Pen input with pressure and hover
-- A latency overlay
+The roadmap lives in one place, the README's
+[Future scope](../README.md#future-scope). One detail it leaves out: niri
+support is written and waits only on a niri release that can create virtual
+outputs ([niri pull request #3800](https://github.com/niri-wm/niri/pull/3800)).
 
 ## License
 
