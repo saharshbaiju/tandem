@@ -27,6 +27,13 @@ isn't read by the login manager), so the data home is taken from KWin's
 process (session_data_home()). KWin 6.8 dropped the check for unsandboxed
 programs; the entry is harmless there.
 
+Distribution packages (packaging/ in the repo) work differently: they
+compile the helper when the package is built and install it next to its
+sources, as <SOURCE_DIR>/tandem-kwin-helper, with its permission entry in
+the system applications directory (/usr/share/applications). When that
+packaged binary is there, it is used as is: nothing is compiled on the
+user's machine, and no entry is written when the system one already names it.
+
 KWin only re-reads applications when the directory changes, so the entry is
 always written to a temporary file and renamed into place (an in-place
 rewrite of an existing file goes unnoticed).
@@ -58,6 +65,9 @@ PROTOCOLS = ("zkde-screencast-unstable-v1", "fake-input",
 # The compiler flags; the Makefile uses the same ones. No -Werror here: a
 # warning a newer compiler invents must not stop users from building.
 CFLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra")
+# Where a distribution package installs the helper it compiled (see the
+# module docstring). Checkouts and install.sh never put a binary here.
+PACKAGED_HELPER = os.path.join(SOURCE_DIR, HELPER_NAME)
 BUILD_TIMEOUT = 120             # seconds, per compiler / scanner run
 
 # Interfaces the desktop entry asks KWin (6.7 and older) to grant.
@@ -128,8 +138,16 @@ def install_dir():
     return os.path.join(data_home(), "tandem", "kwin-helper")
 
 
+def packaged():
+    """True when a distribution package installed a ready-built helper."""
+    return os.access(PACKAGED_HELPER, os.X_OK)
+
+
 def helper_path():
-    """Where the built helper is (or will be) installed."""
+    """Where the helper is: the packaged one, else where ensure_built()
+    puts the one it compiles."""
+    if packaged():
+        return PACKAGED_HELPER
     return os.path.join(install_dir(), HELPER_NAME)
 
 
@@ -181,7 +199,10 @@ def source_hash():
 
 def is_current():
     """True if the installed helper exists and was built from these sources
-    (so nothing needs to be compiled)."""
+    (so nothing needs to be compiled). A packaged helper always is: the
+    package built it from the sources it installed."""
+    if packaged():
+        return True
     try:
         with open(_hash_path(), encoding="ascii") as stored:
             built_from = stored.read().strip()
@@ -298,7 +319,7 @@ def ensure_built():
     daemon) from building at the same time. Raises RuntimeError with the
     compiler's last lines when the build fails.
     """
-    if is_current():
+    if packaged() or is_current():
         return helper_path()
     expected_hash = source_hash()
     if expected_hash is None:
@@ -362,18 +383,33 @@ def desktop_entry_text(path):
             "X-KDE-Wayland-Interfaces=" + ",".join(WAYLAND_INTERFACES) + "\n")
 
 
-def ensure_desktop_entry(path):
-    """Write the permission entry for the helper at `path`, if it isn't
-    already there with exactly this content. Returns True if it was
-    (re)written. Raises RuntimeError when it can't be written."""
-    text = desktop_entry_text(path)
-    entry = desktop_entry_path()
+def system_desktop_entries():
+    """The helper's entry in each system data directory ($XDG_DATA_DIRS,
+    default /usr/local/share:/usr/share), where packages install it."""
+    dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    return [os.path.join(d, "applications", DESKTOP_FILE_NAME)
+            for d in dirs.split(":") if os.path.isabs(d)]
+
+
+def _has_entry(entry, text):
     try:
         with open(entry, encoding="utf-8") as existing:
-            if existing.read() == text:
-                return False
+            return existing.read() == text
     except (OSError, ValueError):
-        pass                              # missing or unreadable: write it
+        return False
+
+
+def ensure_desktop_entry(path):
+    """Write the permission entry for the helper at `path`, if it isn't
+    already there with exactly this content (in KWin's data home, or in a
+    system data directory, where a package puts it). Returns True if it was
+    (re)written. Raises RuntimeError when it can't be written."""
+    text = desktop_entry_text(path)
+    if any(_has_entry(e, text) for e in system_desktop_entries()):
+        return False
+    entry = desktop_entry_path()
+    if _has_entry(entry, text):
+        return False
     try:
         # A new file, renamed into place: KWin notices a changed
         # directory, not an in-place rewrite.

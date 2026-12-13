@@ -335,6 +335,7 @@ class GnomeResizeTest(unittest.TestCase):
                                                           1080, 2400)
         backend._keyboard.retarget.assert_called_once_with("/rd/2")
 
+    @unittest.skipIf(gnome.GLib is None, "needs python-gobject")
     def test_mutter_keyboard_switches_session(self):
         bus = mock.Mock()
         keyboard = gnome.MutterKeyboard(bus, "/rd/1")
@@ -347,6 +348,7 @@ class GnomeResizeTest(unittest.TestCase):
         self.assertEqual(sessions, ["/rd/1", "/rd/2"])
         self.assertEqual(keyboard._down, {0x62})
 
+    @unittest.skipIf(gnome.GLib is None, "needs python-gobject")
     def test_mutter_pointer_switches_session_and_size(self):
         bus = mock.Mock()
         pointer = gnome.MutterPointer(bus, "/rd/1", "/stream/1", 1920, 1080)
@@ -358,6 +360,7 @@ class GnomeResizeTest(unittest.TestCase):
         self.assertEqual(call.args[1], "/rd/2")
         self.assertEqual(call.args[4].unpack(), ("/stream/2", 1079.0, 2399.0))
 
+    @unittest.skipIf(gnome.GLib is None, "needs python-gobject")
     def test_mutter_touch_switches_session_and_size(self):
         surface = gnome.MutterTouchscreen(mock.Mock(), "/rd/1", "/stream/1",
                                           1920, 1080)

@@ -18,6 +18,9 @@
 #   make                         build/tandem-kwin-helper
 #   make EXTRA_CFLAGS=-Werror    the same, with warnings as errors
 #   make clean
+#
+# Distribution packages (packaging/stage.sh) build with this file and pass
+# their own hardening flags in EXTRA_CFLAGS and LDFLAGS.
 
 CC ?= cc
 WAYLAND_SCANNER ?= wayland-scanner
@@ -43,7 +46,7 @@ $(BUILD_DIR)/%-protocol.c: protocols/%.xml | $(BUILD_DIR)
 	$(WAYLAND_SCANNER) private-code $< $@
 
 $(BUILD_DIR)/tandem-kwin-helper: tandem-kwin-helper.c $(HEADERS) $(GLUE)
-	$(CC) $(CFLAGS) -I$(BUILD_DIR) -o $@ tandem-kwin-helper.c $(GLUE) $(WAYLAND_FLAGS) -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -I$(BUILD_DIR) -o $@ tandem-kwin-helper.c $(GLUE) $(WAYLAND_FLAGS) -lm
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -1,0 +1,7 @@
+# Only the recipe files belong in the AUR repository (sources, src/,
+# pkg/ and built packages stay out). Works the same in the Tandem repository.
+*
+!.gitignore
+!PKGBUILD
+!.SRCINFO
+!LICENSE

@@ -267,6 +267,45 @@ class DesktopEntryTest(ScratchDataHomeCase):
         self.assertFalse(os.path.exists(ours))
 
 
+
+class PackagedHelperTest(ScratchDataHomeCase):
+    """A distribution package (packaging/stage.sh) installs a ready-built
+    helper next to its sources and the permission entry system-wide."""
+
+    def setUp(self):
+        super().setUp()
+        self.packaged = os.path.join(self.data_home, "pkg", "tandem-kwin-helper")
+        os.makedirs(os.path.dirname(self.packaged))
+        with open(self.packaged, "w") as binary:
+            binary.write("#!/bin/sh\n")
+        os.chmod(self.packaged, 0o755)
+        patcher = mock.patch.object(kwin_helper, "PACKAGED_HELPER",
+                                    self.packaged)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_packaged_binary_is_used_and_never_compiled(self):
+        with mock.patch.object(kwin_helper, "_compile_into") as compile_into:
+            self.assertEqual(kwin_helper.ensure_built(), self.packaged)
+        compile_into.assert_not_called()
+        self.assertTrue(kwin_helper.is_current())
+        self.assertFalse(os.path.exists(kwin_helper.install_dir()))
+
+    def test_no_user_entry_when_the_system_one_names_the_binary(self):
+        system_dir = os.path.join(self.data_home, "system")
+        os.makedirs(os.path.join(system_dir, "applications"))
+        with open(os.path.join(system_dir, "applications",
+                               kwin_helper.DESKTOP_FILE_NAME), "w") as entry:
+            entry.write(kwin_helper.desktop_entry_text(self.packaged))
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": system_dir}):
+            self.assertFalse(kwin_helper.ensure_desktop_entry(self.packaged))
+        self.assertFalse(os.path.exists(kwin_helper.desktop_entry_path()))
+
+    def test_a_stale_system_entry_still_gets_a_user_entry(self):
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": self.data_home}):
+            self.assertTrue(kwin_helper.ensure_desktop_entry(self.packaged))
+
+
 class KdeDependencyRowsTest(unittest.TestCase):
     def labels(self):
         return [row[0] for row in core.DEPS["kde"]]

@@ -16,6 +16,7 @@ MODE="${1:-usb}"; shift || true
 PORT="${PORT:-5000}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/python.sh"   # the system Python, not whatever python3 is on PATH
+tandem_pycache_outside_package "$HERE"
 PY="$(tandem_python)" || { echo "python3 is required" >&2; exit 1; }
 
 if [[ "$MODE" != "usb" && "$MODE" != "wifi" ]]; then

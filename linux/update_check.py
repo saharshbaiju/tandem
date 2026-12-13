@@ -4,7 +4,10 @@ update_check.py - tell the user when a newer Tandem release is out.
 The TUI asks GitHub for the latest release every time it starts, in the
 background, and shows a line in the main menu when it is newer than this
 copy (about.VERSION). Nothing is downloaded or installed: updating stays
-the user's choice, by running the install command again (UPDATE_COMMAND).
+the user's choice, by running the install command again (UPDATE_COMMAND),
+or, for a copy installed from a distribution package, by updating that
+package: the package leaves a PACKAGED file next to this one whose first
+line is how (update_command()).
 
 What is sent: one HTTPS GET to api.github.com for the repository's latest
 release, with a generic User-Agent. No identifiers, no settings. The answer
@@ -31,12 +34,27 @@ import about
 LATEST_URL = "https://api.github.com/repos/saharshbaiju/tandem/releases/latest"
 UPDATE_COMMAND = ("curl -fsSL https://raw.githubusercontent.com/saharshbaiju/"
                   "tandem/main/install.sh | bash")
+# Written by packaging/stage.sh in an AUR or .deb install (see update_command).
+PACKAGED_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "PACKAGED")
 TIMEOUT = 5                      # seconds for the request
 USER_AGENT = "Tandem-update-check"
 
 CACHE_PATH = os.path.join(os.environ.get("XDG_CACHE_HOME")
                           or os.path.expanduser("~/.cache"),
                           "tandem", "latest-release.json")
+
+
+def update_command(path=PACKAGED_PATH):
+    """How to update this copy: the first line of the PACKAGED file a
+    distribution package installed (e.g. "yay -Syu tandem"), else the
+    install script, which is how a copy from install.sh updates."""
+    try:
+        with open(path, encoding="utf-8") as packaged:
+            line = packaged.readline().strip()
+    except (OSError, ValueError):
+        line = ""
+    return line or UPDATE_COMMAND
 
 
 def parse_version(text):

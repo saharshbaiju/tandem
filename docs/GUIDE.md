@@ -397,7 +397,8 @@ android/app/src/main/java/io/github/saharshbaiju/tandem/
   OrientationWatcher.kt notices the phone being turned, for the portrait prompt
   AspectRatioSurfaceView.kt  letterboxing
 LICENSE, NOTICE          GPL-3.0 and its additional terms (see License below)
-docs/                    PLATFORMS, ARCHITECTURE, ANDROID, SECURITY, RELEASING
+docs/                    PLATFORMS, ARCHITECTURE, ANDROID, SECURITY, RELEASING, PACKAGING
+packaging/               AUR recipes (tandem-extender, -git), .deb builder, shared stage.sh
 install.sh               one-line installer (any distribution), adds the `tandem` command
 tests/                   unit tests (python3 -m unittest discover -s tests; not installed)
 ```

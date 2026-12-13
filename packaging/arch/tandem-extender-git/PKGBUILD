@@ -1,0 +1,48 @@
+# Maintainer: Saharsh Baiju <saharshbaiju at gmail dot com>
+
+pkgname=tandem-extender-git
+_name=tandem
+pkgver=0.10.0.r0.g0000000
+pkgrel=1
+pkgdesc='Use an Android phone or tablet as a low-latency second monitor (latest commit)'
+arch=('x86_64')
+url='https://github.com/saharshbaiju/tandem'
+license=('GPL-3.0-only' 'LicenseRef-Tandem-additional-terms')
+depends=('bash' 'glibc' 'openssl' 'python' 'wayland')
+makedepends=('git')
+optdepends=(
+  'android-tools: connect over a USB cable with USB debugging'
+  'wf-recorder: Hyprland: capture and encode the phone monitor'
+  'xdg-desktop-portal-hyprland: Hyprland on NVIDIA: zero-copy capture'
+  'python-gobject: GNOME, and Hyprland on NVIDIA'
+  'gstreamer: GNOME and KDE Plasma: capture pipeline'
+  'gst-plugin-pipewire: GNOME and KDE Plasma: read the virtual monitor'
+  'gst-plugins-base: GNOME and KDE Plasma: colour conversion'
+  'gst-plugins-bad: GNOME and KDE Plasma: H.264 framing, NVENC on NVIDIA'
+  'gst-plugins-ugly: GNOME and KDE Plasma: x264 CPU encoder'
+  'gst-plugin-va: GNOME and KDE Plasma: hardware encoding on AMD and Intel'
+  'libkscreen: KDE Plasma: place and scale the phone monitor'
+  'libva-mesa-driver: hardware encoding on AMD'
+  'intel-media-driver: hardware encoding on Intel'
+)
+provides=('tandem-extender')
+conflicts=('tandem-extender' 'tandem')
+source=("$_name::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_name"
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/-beta\./beta/;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+check() {
+  cd "$_name"
+  python -m unittest discover -s tests -q
+}
+
+package() {
+  cd "$_name"
+  packaging/stage.sh --root "$pkgdir" --helper \
+    --update "yay -Syu --devel tandem-extender-git   (or your usual AUR helper)"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}

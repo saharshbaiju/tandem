@@ -75,7 +75,12 @@ The 0.5.0 release notes describe the rename.
    mkdir -p dist
    cp android/app/build/outputs/apk/release/app-release.apk dist/Tandem.apk
    tar --exclude=__pycache__ --exclude=linux/kwin-helper/build -czf dist/tandem-linux.tar.gz linux LICENSE NOTICE
-   (cd dist && sha256sum Tandem.apk tandem-linux.tar.gz > SHA256SUMS)
+   # the .deb, built on the oldest supported Ubuntu (see PACKAGING.md)
+   docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c \
+     'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+        dpkg-dev gcc make pkgconf libwayland-dev libwayland-bin python3 >/dev/null &&
+      cp -r /src /build && /build/packaging/debian/build-deb.sh /out'
+   (cd dist && sha256sum Tandem.apk tandem-linux.tar.gz tandem-extender_*.deb > SHA256SUMS)
    ```
 
 3. Commit, tag and publish:
@@ -83,9 +88,14 @@ The 0.5.0 release notes describe the rename.
    ```bash
    git tag -a v$V -m "Tandem $V" && git push origin main v$V
    gh release create v$V dist/Tandem.apk \
-       dist/tandem-linux.tar.gz dist/SHA256SUMS \
+       dist/tandem-linux.tar.gz dist/tandem-extender_*.deb dist/SHA256SUMS \
        --title "Tandem $V" --notes-file <notes>
    ```
+
+4. Update the AUR package `tandem-extender` (the `-git` one updates itself):
+   set `pkgver=$V` and `pkgrel=1` in `packaging/arch/tandem-extender/PKGBUILD`,
+   then follow *Updating the AUR* in [PACKAGING.md](PACKAGING.md). Betas are not
+   published to the AUR.
 
 `install.sh` fetches `releases/latest/download/tandem-linux.tar.gz` unless
 `TANDEM_VERSION` names a tag. A new release is therefore picked up by running
@@ -117,12 +127,12 @@ beta still needs its own, higher `versionCode`.
 
 ## Planned distribution channels
 
-- An **AUR** package (`tandem-git`) for Arch.
 - **F-Droid** for the app. It needs a reproducible build without the Play services
   code scanner, or a flavour that leaves the scanner out.
 - **Google Play**: the build, listing and Console answers are ready; see
   [PLAY_STORE.md](PLAY_STORE.md). The Play build is the same code with the
   GitHub update check left out (`./gradlew bundleRelease -Ptandem.store=play`);
   the GitHub APK is built exactly as above.
-- A `.deb` or COPR repository, for users who want updates through their package
-  manager.
+- An apt repository (a PPA) or COPR, so the `.deb` / an RPM update with the
+  rest of the system. The AUR packages and the release `.deb` are ready; see
+  [PACKAGING.md](PACKAGING.md).

@@ -17,3 +17,13 @@ tandem_python() {
     command -v python3
   fi
 }
+
+# A copy installed by a distribution package (packaging/stage.sh leaves a
+# PACKAGED file in it) lives under /usr, which belongs to the package
+# manager: Python's bytecode cache goes to ~/.cache/tandem instead, so even a
+# run as root never leaves files there that removing the package would miss.
+tandem_pycache_outside_package() {
+  if [[ -f "$1/PACKAGED" && -z "${PYTHONPYCACHEPREFIX:-}" ]]; then
+    export PYTHONPYCACHEPREFIX="${XDG_CACHE_HOME:-$HOME/.cache}/tandem/pycache"
+  fi
+}

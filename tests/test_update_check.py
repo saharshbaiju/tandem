@@ -161,5 +161,25 @@ class UpdateCheckTest(unittest.TestCase):
             self.assertEqual(update_check.UpdateCheck().current, about.VERSION)
 
 
+class UpdateCommandTest(unittest.TestCase):
+
+    def test_install_script_by_default(self):
+        self.assertEqual(update_check.update_command("/nonexistent/PACKAGED"),
+                         update_check.UPDATE_COMMAND)
+
+    def test_a_package_says_how_it_updates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "PACKAGED")
+            with open(path, "w") as packaged:
+                packaged.write("yay -Syu tandem\n")
+            self.assertEqual(update_check.update_command(path),
+                             "yay -Syu tandem")
+
+    def test_an_empty_file_falls_back(self):
+        with tempfile.NamedTemporaryFile("w") as packaged:
+            self.assertEqual(update_check.update_command(packaged.name),
+                             update_check.UPDATE_COMMAND)
+
+
 if __name__ == "__main__":
     unittest.main()
