@@ -910,7 +910,8 @@ have H.264 encoding switched off (`mesa-va-drivers-freeworld` from RPM Fusion,
 Mesa from Packman), and a `LIBVA_DRIVER_NAME` that is set. Every backend
 (Hyprland too) also logs `encoding: X on the GPU` or `… on the CPU` once an
 encoder runs (`gstreamer.encoding_line`); the TUI's live view reads that line
-and shows it on its *Stream* row, so CPU encoding is visible without the log.
+and shows it on its own *Encoder* row, so CPU encoding is visible without
+the log.
 An encoder fails in one of two ways:
 
 - A setting it doesn't accept (`EncoderUnusable`, above) is found before it

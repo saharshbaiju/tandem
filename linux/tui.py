@@ -401,7 +401,7 @@ def _main_menu_loop(win, cfg, stream, updates, sel, running):
                    f"↑ Tandem {updates.available} is out (you have "
                    f"{about.VERSION}). To update, quit and run:",
                    curses.color_pair(3) | curses.A_BOLD)
-            addstr(win, row + 4, 4, update_check.UPDATE_COMMAND)
+            addstr(win, row + 4, 4, update_check.update_command())
             addstr(win, row + 5, 4, "Then update the phone app from the "
                    "release page (github.com/saharshbaiju/tandem/releases).",
                    curses.color_pair(5))
@@ -793,7 +793,11 @@ def draw_qr(win, y, x, lines):
             pass
 
 
-# Kept under ~56 columns: the live view's text column stops at the QR code.
+# The live view: the QR code starts at QR_COLUMN when the terminal is wide
+# enough, and the text column to its left ends QR_GAP columns before it.
+QR_COLUMN = 64
+QR_GAP = 3
+
 LEVEL_COLOR = {"ok": 3, "action": 4, "hint": 5}
 
 
@@ -801,20 +805,25 @@ def draw_checks(win, y, width, fw, usb):
     """Why a phone might not reach us yet. Returns the next free row."""
     addstr(win, y, 2, "connection checks:", curses.color_pair(5))
     text, level, _fix = usb
-    addstr(win, y + 1, 4, f"USB cable : {text}"[:width],
-           curses.color_pair(LEVEL_COLOR[level])
-           | (curses.A_BOLD if level == "action" else 0))
+    y += 1
+    rows = [(f"USB cable : {text}", curses.color_pair(LEVEL_COLOR[level])
+             | (curses.A_BOLD if level == "action" else 0))]
     if fw:
         verb = "blocks" if fw["blocked"] else "may block"
-        addstr(win, y + 2, 4, f"Firewall  : {fw['name']} {verb} the phone — "
-                              "press f"[:width],
-               curses.color_pair(4) | curses.A_BOLD)
+        rows.append((f"Firewall  : {fw['name']} {verb} the phone — press f",
+                     curses.color_pair(4) | curses.A_BOLD))
     else:
-        addstr(win, y + 2, 4, "Firewall  : nothing blocking the port"[:width],
-               curses.color_pair(3))
-    addstr(win, y + 3, 4, "Wi-Fi     : same network? guest/campus Wi-Fi "
-                          "isolates"[:width], curses.color_pair(5))
-    return y + 4
+        rows.append(("Firewall  : nothing blocking the port",
+                     curses.color_pair(3)))
+    rows.append(("Wi-Fi     : same network? guest/campus Wi-Fi isolates",
+                 curses.color_pair(5)))
+    # A row too long for `width` wraps under its value, never into the QR.
+    for row, attr in rows:
+        for line in textwrap.wrap(row, max(20, width),
+                                  subsequent_indent=" " * 12) or [""]:
+            addstr(win, y, 4, line, attr)
+            y += 1
+    return y
 
 
 def touch_line(cfg, stream, touch_setup):
@@ -910,28 +919,6 @@ def live_screen(win, stream):
             header(win)
             h, w = win.getmaxyx()
 
-            if exited:
-                addstr(win, 3, 2, "■ DAEMON STOPPED",
-                       curses.color_pair(4) | curses.A_BOLD)
-            elif live > 0:
-                addstr(win, 3, 2,
-                       f"● LIVE  ({live} phone{'s' if live > 1 else ''})",
-                       curses.color_pair(3) | curses.A_BOLD)
-            elif stream.state["ever"]:
-                addstr(win, 3, 2, "○ PHONE DISCONNECTED — it reconnects by itself",
-                       curses.color_pair(4) | curses.A_BOLD)
-            else:
-                addstr(win, 3, 2, "◌ WAITING FOR PHONE",
-                       curses.color_pair(5) | curses.A_BOLD)
-
-            addstr(win, 5, 2, f"Desktop : {backends.describe(cfg.resolved_backend())}")
-            size = resolution_text(cfg, stream.monitor_size)
-            addstr(win, 6, 2, f"Monitor : {size}@"
-                              f"{fps_text(cfg, stream.stream_fps)}  "
-                              f"side={cfg.side}  scale={cfg.scale}")
-            addstr(win, 7, 2, f"Stream  : h264 @ {cfg.bitrate()}  port {cfg.port}"
-                              + encoding_text(stream.encoding))
-
             # QR on the right when there's room, else below the text. Its width
             # depends on the payload (number of addresses, pairing key).
             if uri != qr_uri:
@@ -940,58 +927,100 @@ def live_screen(win, stream):
             # Once the daemon has stopped there is nothing to scan: no QR and
             # no addresses, so the log (which says why) gets the whole width.
             show_qr = not exited
-            qr_x = 64 if show_qr and w > 64 + len(qr_lines[0]) else 2
-            left_w = (qr_x - 4) if qr_x > 2 else w - 6   # keep text off the QR
+            qr_x = QR_COLUMN if show_qr and w > QR_COLUMN + len(qr_lines[0]) else 2
+            # The text column: everything on the left stops QR_GAP columns
+            # short of the QR (or of the window edge), so no line runs under
+            # the code, which is drawn last.
+            text_end = (qr_x - QR_GAP) if qr_x > 2 else w - 1
+            left_w = text_end - 2                # columns for text at x = 2
+
+            def put(y, x, text, attr=0):
+                addstr(win, y, x, text[:max(0, text_end - x)], attr)
+
+            def put_row(y, label, text, attr=0):
+                """A "Label   : value" row; a value too long for the text
+                column wraps onto lines lined up under it. Returns the next
+                free row."""
+                lines = textwrap.wrap(f"{label:<8}: {text}",
+                                      max(20, text_end - 2),
+                                      subsequent_indent=" " * 10)
+                for i, line in enumerate(lines or [""]):
+                    put(y + i, 2, line, attr)
+                return y + max(1, len(lines))
+
+            if exited:
+                put(3, 2, "■ DAEMON STOPPED",
+                    curses.color_pair(4) | curses.A_BOLD)
+            elif live > 0:
+                put(3, 2,
+                    f"● LIVE  ({live} phone{'s' if live > 1 else ''})",
+                       curses.color_pair(3) | curses.A_BOLD)
+            elif stream.state["ever"]:
+                put(3, 2, "○ PHONE DISCONNECTED — it reconnects by itself",
+                    curses.color_pair(4) | curses.A_BOLD)
+            else:
+                put(3, 2, "◌ WAITING FOR PHONE",
+                    curses.color_pair(5) | curses.A_BOLD)
+
+            y = put_row(5, "Desktop", backends.describe(cfg.resolved_backend()))
+            size = resolution_text(cfg, stream.monitor_size)
+            y = put_row(y, "Monitor",
+                        f"{size}@{fps_text(cfg, stream.stream_fps)}  "
+                        f"side={cfg.side}  scale={cfg.scale}")
+            y = put_row(y, "Stream", f"h264 @ {cfg.bitrate()}  port {cfg.port}")
+            y = put_row(y, "Encoder", encoding_text(stream.encoding).strip()
+                        or "starting…")
             touch_text, touch_color, touch_details = touch_row(
                 cfg, stream, touch_setup, left_w)
-            addstr(win, 8, 2, touch_text, curses.color_pair(touch_color))
-            qr_y = 3 if qr_x > 2 else 10
+            put(y, 2, touch_text, curses.color_pair(touch_color))
+            status_end = y + 2                   # a blank row after Touch
+            qr_y = 3 if qr_x > 2 else status_end + 1
             size = None
             if show_qr:
                 if qr_x > 2:
-                    addstr(win, 9, 2, "Scan the QR code with the phone app  →",
-                           curses.A_BOLD)
+                    put(status_end, 2, "Scan the QR code with the phone app  →",
+                        curses.A_BOLD)
                 else:
-                    addstr(win, qr_y - 1, 2, "Scan with the phone app:",
-                           curses.A_BOLD)
+                    put(qr_y - 1, 2, "Scan with the phone app:", curses.A_BOLD)
                 fits = (qr_y + len(qr_lines) < h - 1
                         and qr_x + len(qr_lines[0]) < w)
                 size = (len(qr_lines), len(qr_lines[0])) if fits else None
-            text_y = (10 if qr_x > 2 or not show_qr
+            text_y = (status_end + 1 if qr_x > 2
+                      else status_end if not show_qr
                       else qr_y + (size[0] if size else 0) + 1)
             if show_qr and not size:
-                addstr(win, text_y, 4, "(enlarge the terminal to show the QR "
-                                       "code)", curses.color_pair(5))
+                put(text_y, 4, "(enlarge the terminal to show the QR code)",
+                    curses.color_pair(5))
                 text_y += 1
             y = text_y
             if show_qr:
-                addstr(win, y, 2, "…or type an address and the code in the app:",
-                       curses.color_pair(5))
+                put(y, 2, "…or type an address and the code in the app:",
+                    curses.color_pair(5))
                 for i, ip in enumerate(ips or ["<no network — enable USB "
                                                "tethering or join Wi-Fi>"]):
                     tag = ("USB tethering" if ip == core.usb_tether_ip()
                            else "network")
-                    addstr(win, y + 1 + i, 4, f"{ip}:{cfg.port}   ({tag})",
-                           curses.color_pair(1) | curses.A_BOLD)
+                    put(y + 1 + i, 4, f"{ip}:{cfg.port}   ({tag})",
+                        curses.color_pair(1) | curses.A_BOLD)
                 code_y = y + 1 + max(1, len(ips))
-                addstr(win, code_y, 4, f"pairing code  {pairing_code}"[:left_w],
-                       curses.color_pair(1) | curses.A_BOLD)
+                put(code_y, 4, f"pairing code  {pairing_code}",
+                    curses.color_pair(1) | curses.A_BOLD)
                 y = code_y + 2
             if not live and not exited:
-                y = draw_checks(win, y, left_w, fw, usb) + 1
+                y = draw_checks(win, y, left_w - 2, fw, usb) + 1
             for line in touch_details:
-                addstr(win, y, 2, line, curses.color_pair(4))
+                put(y, 2, line, curses.color_pair(4))
                 y += 1
 
             for line in textwrap.wrap(stream.notice, max(20, left_w)):
-                addstr(win, y, 2, line, curses.color_pair(5))
+                put(y, 2, line, curses.color_pair(5))
                 y += 1
             if exited and stream.error:
                 for line in textwrap.wrap(f"error: {stream.error}",
                                           max(20, left_w)):
-                    addstr(win, y, 2, line, curses.color_pair(4))
+                    put(y, 2, line, curses.color_pair(4))
                     y += 1
-            y = draw_log(win, y + 1, h - 2, left_w, stream)
+            y = draw_log(win, y + 1, h - 2, left_w - 2, stream)
             if size:
                 draw_qr(win, qr_y, qr_x, qr_lines)   # last, so nothing overlaps it
 

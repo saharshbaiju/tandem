@@ -248,8 +248,10 @@ tandem
 
 - **Start Tandem** launches the daemon and opens the live view. It shows the status,
   the pairing **QR code**, the plain addresses, the touch status, which encoder
-  is running (for example `vah264enc on the GPU` or `x264enc on the CPU`) and the
-  daemon log. The **Monitor** row shows the frame rate in use: `@60`, or, when a
+  is running (the **Encoder** row, for example `vah264enc on the GPU` or
+  `x264enc on the CPU`) and the daemon log. The QR sits on the right when the
+  terminal is wide enough, otherwise below the text; text never runs under it,
+  and a long row wraps under its label. The **Monitor** row shows the frame rate in use: `@60`, or, when a
   phone lowered it, the rate, the maximum and why, for example
   `2772x1280 (fit to device)@45 (max 60: 192.168.1.5's decoder kept up with 45 fps)`.
   `q` returns to the menu and keeps the stream running. `d` disconnects and removes
