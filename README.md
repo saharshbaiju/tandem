@@ -86,17 +86,16 @@ is in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 1. Push to Play Store and F-Droid
 2. Linux packages: AUR, .deb, AppImage/Flatpak
 3. README with a demo GIF and latency, fps and CPU numbers
-4. Software encoding fallback for broken AMD drivers (detect corrupted frames)
-5. Auto-reconnect after Wi-Fi drop, lock or sleep
-6. X11 support (covers Linux Mint/Cinnamon)
-7. Test and polish on Mint
-8. wlroots support (Sway, river, labwc, Wayfire)
-9. Mode that streams an existing output (niri, COSMIC)
-10. Pressure-sensitive stylus support
-11. Audio forwarding
-12. Mirror mode
-13. iOS client
-14. Windows support
+4. Detect a broken picture from buggy GPU drivers and switch to CPU encoding automatically
+5. X11 support (covers Linux Mint/Cinnamon)
+6. Test and polish on Mint
+7. wlroots support (Sway, river, labwc, Wayfire)
+8. Mode that streams an existing output (niri, COSMIC)
+9. Pressure-sensitive stylus support
+10. Audio forwarding
+11. Mirror mode
+12. iOS client
+13. Windows support
 
 ## Support Tandem
 
