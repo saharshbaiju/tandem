@@ -284,6 +284,71 @@ class InstallScriptTest(unittest.TestCase):
                 self.assertEqual((status, asked), (1, []))
                 self.assertIn("must be a release tag", stderr)
 
+    def test_package_install_does_not_eat_a_piped_script(self):
+        """`curl … | install.sh | bash`: bash reads the script from stdin, so
+        a package manager that asks a question there (pacman's "Proceed with
+        installation? [Y/n]") answers itself from the not-yet-read rest of
+        the script, and bash resumes parsing mid-line. The installer must
+        hand its commands the terminal (or /dev/null with none), never the
+        script's own stdin. Runs from a made-up checkout, so nothing is
+        downloaded, and a stand-in `pacman` that drains its stdin; the run
+        gets no controlling terminal, so it takes the /dev/null path."""
+        root = tempfile.mkdtemp(prefix="tandem-piped-install-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        checkout = os.path.join(root, "checkout", "linux")
+        os.makedirs(checkout)
+        for name in ("tandemd.py", "tandem", "start-tandem.sh", "python.sh"):
+            if name == "python.sh":
+                shutil.copy(os.path.join(support.REPO_DIR, "linux",
+                                         "python.sh"), checkout)
+            else:
+                open(os.path.join(checkout, name), "w").close()
+        with open(os.path.join(checkout, "core.py"), "w",
+                  encoding="utf-8") as core_stub:
+            core_stub.write(
+                "class Config:\n"
+                "    port = 5000\n"
+                "    touch = False\n"
+                "    def resolved_backend(self): return ''\n"
+                "def missing_packages(backend=None, required_only=False):"
+                " return ['fake-package']\n"
+                "def install_command(packages):"
+                " return ['pacman', '-S', '--needed'] + list(packages)\n"
+                "def firewall_check(port): return None\n"
+                "def touch_setup_check(cfg): return None\n")
+        tools = os.path.join(root, "bin")
+        os.makedirs(tools)
+        drained = os.path.join(root, "drained")
+        # A package manager that asks a question reads (and so destroys)
+        # whatever is on its stdin; record how many bytes it took.
+        with open(os.path.join(tools, "pacman"), "w",
+                  encoding="utf-8") as pacman:
+            pacman.write(f"#!/bin/sh\nwc -c <&0 >{drained}\n")
+        os.chmod(os.path.join(tools, "pacman"), 0o755)
+        for name in ("apt-get", "sudo"):   # never call the real ones
+            stub = os.path.join(tools, name)
+            with open(stub, "w", encoding="utf-8") as tool:
+                tool.write("#!/bin/sh\nexit 0\n")
+            os.chmod(stub, 0o755)
+        environment = {"PATH": tools + os.pathsep + os.environ["PATH"],
+                       "HOME": os.path.join(root, "home"), "TMPDIR": root,
+                       "TANDEM_PYTHON": sys.executable}
+        # start_new_session: no controlling terminal, so /dev/tty cannot be
+        # opened and the test can never block on one.
+        with open(INSTALL_SCRIPT, encoding="utf-8") as script:
+            result = subprocess.run(["bash"], stdin=script,
+                                    cwd=os.path.dirname(checkout),
+                                    capture_output=True, text=True,
+                                    timeout=30, env=environment,
+                                    start_new_session=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("syntax error", result.stderr)
+        self.assertIn("Done. Open a new terminal and run:  tandem",
+                      result.stdout)
+        with open(drained, encoding="utf-8") as bytes_read:
+            self.assertEqual(int(bytes_read.read()), 0,
+                             "the package manager read the piped script")
+
     def test_uninstall_removes_the_kwin_helper_entry(self):
         with open(INSTALL_SCRIPT, encoding="utf-8") as script:
             text = script.read()

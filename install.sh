@@ -119,12 +119,21 @@ cd "$DEST/linux"
 source ./python.sh
 PY="$(tandem_python)" || { warn "python3 is required"; exit 1; }
 read -r -a PKGS <<<"$("$PY" -c 'import core; print(" ".join(core.missing_packages(core.Config().resolved_backend())))')"
+# Run as `curl … | bash` (the README's line), the script itself is on stdin,
+# and any command that asks a question there (pacman's "Proceed with
+# installation? [Y/n]") answers itself from the part of the script bash has
+# not read yet: the rest is swallowed, and bash resumes parsing mid-line
+# ("bash: line 134: syntax error near unexpected token `('"). Give every
+# interactive command the terminal instead, where its prompts belong, and
+# /dev/null when there is none (it takes its defaults).
+PKG_IN=/dev/null
+(exec 3</dev/tty) 2>/dev/null && PKG_IN=/dev/tty
 if (( ${#PKGS[@]} )); then
   say "Installing packages: ${PKGS[*]}"
-  if command -v apt-get >/dev/null; then sudo apt-get update -qq || true; fi
+  if command -v apt-get >/dev/null; then sudo apt-get update -qq <"$PKG_IN" || true; fi
   CMD="$("$PY" -c 'import core,sys; c=core.install_command(sys.argv[1:]); print(" ".join(c) if c else "")' "${PKGS[@]}")"
   if [[ -n "$CMD" ]]; then
-    $CMD || warn "Package install failed — open 'tandem' → Dependencies to retry."
+    $CMD <"$PKG_IN" || warn "Package install failed — open 'tandem' → Dependencies to retry."
   else
     warn "Unknown distro: install these yourself: ${PKGS[*]}"
   fi
@@ -198,7 +207,7 @@ if [[ -n "$FW" ]]; then
     if [[ ! "$ans" =~ ^[Nn] ]]; then
       if "$PY" -c 'import core, subprocess, sys
 f = core.firewall_check(core.Config().port)
-sys.exit(subprocess.run(f["fix"]).returncode if f else 0)'; then
+sys.exit(subprocess.run(f["fix"]).returncode if f else 0)' <"$PKG_IN"; then
         say "Port opened"
       else
         warn "Couldn't open the port"
@@ -236,7 +245,7 @@ if [[ -n "$TOUCH" ]]; then
       if [[ ! "$ans" =~ ^[Nn] ]]; then
         if "$PY" -c 'import core, subprocess, sys
 t = core.touch_setup_check(core.Config())
-sys.exit(subprocess.run(t["fix"]).returncode if t and t["fix"] else 0)'; then
+sys.exit(subprocess.run(t["fix"]).returncode if t and t["fix"] else 0)' <"$PKG_IN"; then
           say "Touch input ready"
         else
           warn "Couldn't set up touch input; run 'tandem', choose Start Tandem and press t"
