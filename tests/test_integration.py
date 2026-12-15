@@ -285,7 +285,7 @@ class InstallScriptTest(unittest.TestCase):
                 self.assertIn("must be a release tag", stderr)
 
     def test_package_install_does_not_eat_a_piped_script(self):
-        """`curl … | install.sh | bash`: bash reads the script from stdin, so
+        """`curl … install.sh | bash`: bash reads the script from stdin, so
         a package manager that asks a question there (pacman's "Proceed with
         installation? [Y/n]") answers itself from the not-yet-read rest of
         the script, and bash resumes parsing mid-line. The installer must

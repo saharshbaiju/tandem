@@ -1,6 +1,6 @@
 pkgbase = tandem-extender
 	pkgdesc = Use an Android phone or tablet as a low-latency second monitor
-	pkgver = 0.10.0
+	pkgver = 0.10.1
 	pkgrel = 1
 	url = https://github.com/saharshbaiju/tandem
 	arch = x86_64
@@ -25,7 +25,7 @@ pkgbase = tandem-extender
 	optdepends = libva-mesa-driver: hardware encoding on AMD
 	optdepends = intel-media-driver: hardware encoding on Intel
 	conflicts = tandem
-	source = tandem-0.10.0.tar.gz::https://github.com/saharshbaiju/tandem/archive/refs/tags/v0.10.0.tar.gz
+	source = tandem-0.10.1.tar.gz::https://github.com/saharshbaiju/tandem/archive/refs/tags/v0.10.1.tar.gz
 	sha256sums = SKIP
 
 pkgname = tandem-extender

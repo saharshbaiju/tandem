@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.saharshbaiju.tandem"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.10.0"
+        versionCode = 20
+        versionName = "0.10.1"
         buildConfigField("String", "STORE", "\"$store\"")
         buildConfigField("boolean", "UPDATE_CHECK", (store == "github").toString())
     }

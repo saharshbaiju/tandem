@@ -23,7 +23,7 @@ tests do run real programs, all harmless:
 * the real libxkbcommon, through `ctypes`, for the keyboard layout lookups
   (skipped where it isn't installed).
 
-There are 539 tests.
+There are 545 tests.
 
 Run them from the repository root with the system Python (the one Tandem
 itself runs on):

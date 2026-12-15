@@ -2,7 +2,7 @@
 
 pkgname=tandem-extender
 _name=tandem
-pkgver=0.10.0
+pkgver=0.10.1
 pkgrel=1
 pkgdesc='Use an Android phone or tablet as a low-latency second monitor'
 arch=('x86_64')
